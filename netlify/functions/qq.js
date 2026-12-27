@@ -285,7 +285,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf8', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf9', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
@@ -306,10 +306,9 @@ exports.handler = async function (event) {
       return out({ ok: true, uin: uin, nick: nick, avatar: avatar });
     }
     if (p === '/playlists') {
-      if (!j) return out({ ok: false, error: '还没登录' }, 401);
-      const uin = q.uin || uinOf(j);
+      const uin = q.uin || (j ? uinOf(j) : '');
       if (!uin) return out({ ok: false, error: '缺少 QQ 号' }, 400);
-      return out({ ok: true, list: await apiPlaylists(j, uin) });
+      return out({ ok: true, list: await apiPlaylists(j || jar(), uin), anon: !j });
     }
     /* 下面三个接口不登录也能用：匿名读公开歌单 / 取试听地址 / 搜歌 */
     if (p === '/playlist') {
