@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v132';
+const APP_VER = 'v133';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3874,16 +3874,10 @@ function msgNode(m) {
     inner = '<div class="xcard plain" data-act="survey">' +
       '<div class="xh"><div class="xi svi">' + svg('survey', 'sm') + '</div><div style="min-width:0">' +
       '<div class="xt">' + esc(m.title || '小问卷') + '</div>' +
-      '<div class="xs" style="color:#8f8f8f">共 ' + qs.length + ' 题' +
-        (m.side === 'me'
-          ? ((Array.isArray(m.myAnswers) ? ' · 你已答' : '') + (m.answered ? ' · 他已填' : ''))
-          : (m.answered ? ' · 已填' : '')) + '</div></div></div>' +
+      '<div class="xs" style="color:#8f8f8f">共 ' + qs.length + ' 题 · ' + svStateText(m) + '</div></div></div>' +
       (qs[0] ? '<div class="sur-q">' + esc(qs[0].q) + '</div><div class="sur-o">' + esc((qs[0].opts || []).join(' / ')) + '</div>' : '') +
-      '<div class="xf">' + (m.side === 'me'
-        ? (m.answered
-          ? (Array.isArray(m.myAnswers) ? '两个人答案都在这 · 点开看 ›' : '他已填 · 点开看 ›')
-          : (Array.isArray(m.myAnswers) ? '你已答，等他填 ›' : '点一下也能自己先答 ›'))
-        : (m.answered ? '已填写 · 点开看答案 ›' : '点一下填写 ›')) + '</div></div>';
+      '<div class="xf">' + (svStateText(m) === '未答' ? '未答 · 点一下填写 ›'
+        : ((svMeAns(m) && svTaAns(m)) ? '两个人都答了 · 点开看 ›' : '点开填写 / 看答案 ›')) + '</div></div>';
   } else if (m.kind === 'call') {
     inner = '<div class="callrow">' + svg('phone', 'sm') + '<span class="cn">' +
       (m.missed ? (m.side === 'me' ? '对方未接听' : '未接听') : '通话时长 ' + fmtDur(m.dur || 0)) + '</span></div>';
@@ -4243,7 +4237,7 @@ async function sendImageFile(file) {
 function setQuote(m) {
   const cc = currentChat();
   const name = m.side === 'me' ? '我' : (m.memberName || chatRemark(cc));
-  S.quote = { side: m.side, name, text: m.kind === 'text' || m.kind === 'card' ? m.text : '[图片]', id: m.id };
+  S.quote = { side: m.side, name, text: previewText(m), id: m.id };
   $('#quoteBar').hidden = false;
   $('#quoteName').textContent = name + '：';
   $('#quoteText').textContent = S.quote.text;
@@ -4508,6 +4502,7 @@ async function deliverReply(chatId) {
   } else if (pct('surveyRate') && (tplTa = randomTaTemplate())) {
     const tpl = tplTa;
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'survey', chatId: chat.id, title: tpl.title, qs: cloneJSON(pickQuestions(tpl.qs, surveyPickOf(tpl))), answers: null, answered: false };
+    try { scheduleTaSelfFill(m); } catch (e) { }
     r.text = '[问卷]';
   } else if (r.kind === 'card' && Math.random() * 100 < joinRate) {
     const c2 = currentChat();
@@ -4538,7 +4533,12 @@ async function deliverReply(chatId) {
   if (qRate > 0 && m.kind !== 'pat' && m.kind !== 'call' && Math.random() * 100 < qRate) {
     let lastMine = null;
     if (S.chatId === chat.id) {
-      for (let i = S.messages.length - 1; i >= 0; i--) { if (S.messages[i].side === 'me') { lastMine = S.messages[i]; break; } }
+      for (let i = S.messages.length - 1; i >= 0; i--) {
+        const x = S.messages[i];
+        if (x.side !== 'me') continue;
+        if (!quotable(x)) continue;      /* 红包 / 问卷 / 拍一拍 / 电话不引用 */
+        lastMine = x; break;
+      }
     }
     if (lastMine) m.quote = { side: 'me', name: S.settings.myName || '我', text: previewText(lastMine), id: lastMine.id };
   }
@@ -4811,6 +4811,27 @@ function randomTaTemplate() {
   return t;
 }
 function blankQ() { return { q: '', opts: ['', ''], multi: false }; }
+/* 问卷答案统一读法：a_me / a_ta 是新字段；旧的 myAnswers / answers+answered 按发送方还原 */
+function svMeAns(m) {
+  if (!m) return null;
+  if (Array.isArray(m.a_me)) return m.a_me;
+  if (m.side === 'me' && Array.isArray(m.myAnswers)) return m.myAnswers;
+  if (m.side === 'ta' && m.answered && Array.isArray(m.answers)) return m.answers;
+  return null;
+}
+function svTaAns(m) {
+  if (!m) return null;
+  if (Array.isArray(m.a_ta)) return m.a_ta;
+  if (m.side === 'me' && m.answered && Array.isArray(m.answers)) return m.answers;
+  return null;
+}
+/* 谁答了：未答 / 单边 / 都答 */
+function svStateText(m) {
+  const me = svMeAns(m), ta = svTaAns(m);
+  if (!me && !ta) return '未答';
+  if (me && ta) return '两个人都答了';
+  return me ? '你已答 · 对方未答' : '对方已答 · 你未答';
+}
 function surveyAnswersText(m) {
   return (m.qs || []).map((q, i) => (i + 1) + '. ' + ((m.answers && m.answers[i] && m.answers[i].length) ? m.answers[i].map(j => (q.opts || [])[j] || '').join('、') : '—')).join('　');
 }
@@ -4837,12 +4858,28 @@ function scheduleSurveyFill(m) {
   const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || 15);
   const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
   setTimeout(async () => {
-    if (!m || m.answered) return;
-    m.answers = autoFillAnswers(m.qs);
-    m.answered = true;
+    if (!m || svTaAns(m)) return;
+    m.a_ta = autoFillAnswers(m.qs);
+    m.answers = m.a_ta; m.answered = true;         /* 旧字段同步 */
     await dbPut('messages', m);
     if (S.chatId === m.chatId) renderChatAll(true);
-    await pushMessage({ side: 'ta', kind: 'survey', title: m.title, qs: cloneJSON(m.qs), answers: cloneJSON(m.answers), answered: true });
+    const ov = document.getElementById('surveyOverlay');
+    if (ov && ov.classList.contains('show')) { try { openSurvey(m); } catch (e) { } }
+  }, delay);
+}
+/* 对方发来的问卷：他自己也答一份，隔一会儿填上，你随时能补答 */
+function scheduleTaSelfFill(m) {
+  const c = S.chats.find(x => x.id === m.chatId) || currentChat();
+  const minS = Math.max(1, Number(c && c.surveyFastSec) || 6);
+  const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || 15);
+  const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
+  setTimeout(async () => {
+    if (!m || svTaAns(m)) return;
+    m.a_ta = autoFillAnswers(m.qs);
+    await dbPut('messages', m);
+    if (S.chatId === m.chatId) renderChatAll(true);
+    const ov = document.getElementById('surveyOverlay');
+    if (ov && ov.classList.contains('show')) { try { openSurvey(m); } catch (e) { } }
   }, delay);
 }
 function pickQuestions(qs, n) {
@@ -4888,20 +4925,17 @@ function openSurvey(m) {
   const qs = m.qs || [];
   let ov = document.getElementById('surveyOverlay');
   if (!ov) { ov = document.createElement('div'); ov.id = 'surveyOverlay'; ov.className = 'sv-overlay'; document.body.appendChild(ov); }
-  const mine = m.side === 'me';
-  const myAns = Array.isArray(m.myAnswers) ? m.myAnswers : null;
-  const taAns = (m.answered && Array.isArray(m.answers)) ? m.answers : null;
-  const readonly = mine ? !!myAns : !!taAns;
-  const base = (mine ? (myAns || []) : (taAns || []));
-  const chosen = (qs.map(function (_, i) { return base[i] || []; })).map(a => (Array.isArray(a) ? a.slice() : []));
-  const hint = mine
-    ? (myAns ? '你的回答 · 对方填完这里能看到两边' : '你也可以先答一份，他也看得到')
-    : (taAns ? '已填写' : '单选点一项，多选可点多项');
+  const myAns = svMeAns(m);
+  const taAns = svTaAns(m);
+  const base = (myAns || []);
+  const chosen = qs.map(function (_, i) { return Array.isArray(base[i]) ? base[i].slice() : []; });
+  const hint = myAns
+    ? (taAns ? '两边都答了 · 可以改自己的那份' : '你已答 · 对方还没答')
+    : (taAns ? '对方已答 · 你也来答一份' : '还没人答 · 点一下选项就行');
   const recap = (function () {
     const arr = [];
-    if (mine && taAns) arr.push('他：' + svAnsText(qs, taAns));
-    if (taAns && !mine) arr.push('我：' + svAnsText(qs, taAns));
-    else if (mine && myAns) arr.push('我：' + svAnsText(qs, myAns));
+    if (myAns) arr.push('我：' + svAnsText(qs, myAns));
+    if (taAns) arr.push('对方：' + svAnsText(qs, taAns));
     return arr.length ? '<div class="sv-ans" style="margin-top:10px;line-height:1.7;font-size:12px;color:#8f8f8f">' + arr.map(esc).join('<br>') + '</div>' : '';
   })();
   ov.innerHTML = '<div class="sv-card"><div class="sv-head"><div><div class="sv-t">' + esc(m.title || '小问卷') + '</div>' +
@@ -4911,18 +4945,10 @@ function openSurvey(m) {
       (q.opts || []).map((o, j) => '<button class="sv-opt' + (chosen[i].indexOf(j) >= 0 ? ' on' : '') + '" data-i="' + i + '" data-j="' + j + '" data-m="' + (q.multi ? 1 : 0) + '">' + esc(o) + '</button>').join('') +
       '</div></div>').join('') +
     recap +
-    '<button class="sv-sub" id="svOk">' + (readonly ? '关闭' : (mine ? '存下我的回答' : '提交')) + '</button></div>';
+    '<button class="sv-sub" id="svOk">' + (myAns ? '改我的答案' : '提交我的答案') + '</button></div>';
   ov.classList.add('show');
   const close = () => ov.classList.remove('show');
   $('#svX', ov).onclick = close;
-  if (readonly) { $('#svOk', ov).onclick = close; return; }
-  if (mine) {
-    $$('.sv-opt', ov).forEach(function (b) {
-      const i = +b.dataset.i, j = +b.dataset.j, multi = b.dataset.m === '1';
-      if (!multi) b.classList.toggle('on', chosen[i].indexOf(j) >= 0);
-      else b.classList.toggle('on', chosen[i].indexOf(j) >= 0);
-    });
-  }
   $$('.sv-opt', ov).forEach(b => b.onclick = () => {
     const i = +b.dataset.i, j = +b.dataset.j, multi = b.dataset.m === '1';
     if (!multi) {
@@ -4937,17 +4963,11 @@ function openSurvey(m) {
   $('#svOk', ov).onclick = async () => {
     if (chosen.some(a => !a.length)) return toast('还有题没选');
     const sorted = chosen.map(a => a.slice().sort((x, y) => x - y));
-    if (mine) {
-      m.myAnswers = sorted;
-      await dbPut('messages', m);
-      renderChatAll(true); close();
-      toast('你的回答存下了，他那边看得到');
-      return;
-    }
-    m.answered = true; m.answers = sorted;
+    m.a_me = sorted;
+    if (m.side === 'me') m.myAnswers = sorted;   /* 旧字段同步一份 */
     await dbPut('messages', m);
-    renderChatAll(true); close(); toast('已提交');
-    setTimeout(() => { pushMessage({ side: 'ta', kind: 'text', text: '收到啦，记下了～' }); }, 1200);
+    renderChatAll(true); close();
+    toast(taAns ? '答案改好了' : '你答完了，等对方来答');
   };
 }
 
@@ -7511,10 +7531,14 @@ function manageGroup(gid) {
   });
 }
 
+/* 能引用的只有普通消息；红包 / 问卷 / 拍一拍 / 电话这类是系统卡片，不给引用 */
+const QUOTABLE_KINDS = { text: 1, card: 1, image: 1, sticker: 1 };
+function quotable(m) { return !!(m && QUOTABLE_KINDS[m.kind]); }
 async function openMsgActions(id) {
   const m = S.messages.find(x => x.id === id);
   if (!m) return;
-  const items = [{ label: '引用回复', value: 'quote', icon: 'quote' }];
+  const items = [];
+  if (quotable(m)) items.push({ label: '引用回复', value: 'quote', icon: 'quote' });
   if (m.kind === 'text' || m.kind === 'card') items.push({ label: '复制文字', value: 'copy', icon: 'card' });
   if (m.text && (m.kind === 'text' || m.kind === 'card')) items.push({ label: '收藏这句', value: 'fav', icon: 'star' });
   if (m.kind === 'image' || m.kind === 'sticker') items.push({ label: '保存图片', value: 'save', icon: 'image' });
