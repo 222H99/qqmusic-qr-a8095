@@ -80,6 +80,14 @@ function uinOf(j) {
 }
 
 /* ---------- 扫码 ---------- */
+/* Netlify 实例常被复用：把最近的成功结果记在内存里，前端超时重试也能捡回来 */
+const LAST_OK = new Map();
+function remember(key, val) {
+  const now = Date.now();
+  if (LAST_OK.size > 40) { for (const [k, v] of LAST_OK) { if (now - v.ts > 300000) LAST_OK.delete(k); } }
+  LAST_OK.set(key, Object.assign({ ts: now }, val));
+}
+function recall(key) { const v = LAST_OK.get(key); return (v && Date.now() - v.ts < 300000) ? v : null; }
 async function qrNew() {
   const j = jar();
   const xurl = 'https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&style=33&hide_title_bar=1'
@@ -93,6 +101,7 @@ async function qrNew() {
 }
 
 async function qrCheck(key) {
+  const memo = recall(String(key || ''));
   if (!key || key[0] !== 'k') return { code: '65', msg: '二维码已过期，点一下刷新' };
   let j;
   try { j = jarFromStr(unb64u(key.slice(1))); } catch (e) { return { code: '65', msg: '二维码已过期，点一下刷新' }; }
@@ -106,14 +115,31 @@ async function qrCheck(key) {
   const m = r.text.match(/ptuiCB\('(\d+)','0','([^']*)','0','([^']*)'\s*,\s*'([^']*)'\s*\)/);
   if (!m) return { code: '-1', msg: '解析失败：' + String(r.text).slice(0, 90).replace(/\s+/g, ' ') };
   const code = m[1], cb = m[2], msg = m[3], nick = m[4];
-  if (code !== '0') return { code: code, msg: msg };
+  if (code !== '0') {
+    if (memo && memo.ok) return Object.assign({}, memo, { cached: true });
+    return { code: code, msg: msg };
+  }
   // 只做最少的事：跟一次跳转拿 Cookie，然后想办法拿到 uin（10 秒函数上限，请求越少越稳）
-  let finalUrl = '', fetched = false;
-  try {
-    const r = await follow(cb, { jar: j, timeout: 6000 });
-    finalUrl = r.url || '';
-    fetched = true;
-  } catch (e) { }
+  let finalUrl = '', fetched = false, hasKey = false;
+  const keyOf = function () { return !!(jarGet(j, 'qm_keyst') || jarGet(j, 'p_skey') || jarGet(j, 'skey') || jarGet(j, 'qm_keyst')); };
+  /* cb 是一次性签名，但网络抖动时重试往往还能成功，多试两次 */
+  for (let attempt = 0; attempt < 2 && !fetched; attempt++) {
+    try {
+      const r = await follow(cb, { jar: j, timeout: 2600 });
+      finalUrl = r.url || '';
+      fetched = true;
+    } catch (e) { }
+  }
+  /* 要是 Cookie 里没有登录凭证，再补一次 y.qq.com 主页，把 qm_keyst 之类刷出来 */
+  if (fetched && !keyOf()) {
+    try {
+      await request('https://y.qq.com/', { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 2600 });
+    } catch (e) { }
+    try {
+      await request('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=' + encodeURIComponent(JSON.stringify({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } })), { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 2600 });
+    } catch (e) { }
+  }
+  hasKey = keyOf();
   let uin = uinOf(j);
   if (!uin) {
     const mm = String(finalUrl).match(/[?&]uin=o?(\d{5,})/);
@@ -127,11 +153,12 @@ async function qrCheck(key) {
     } catch (e) { }
   }
   const cookieOut = fetched ? jarStr(j) : '';
-  return {
+  const out = {
     code: '0', msg: msg, nick: nick || (uin ? ('QQ ' + uin) : ''), uin: uin,
-    cookie: cookieOut, ok: !!(cookieOut && cookieOut.length > 10),
-    dbg: { fetched: fetched, cookies: j.size, uin: uin, url: String(finalUrl).slice(0, 80) }
+    cookie: cookieOut, ok: !!(cookieOut && cookieOut.length > 10), hasKey: hasKey,
+    dbg: { fetched: fetched, cookies: j.size, uin: uin, key: hasKey, url: String(finalUrl).slice(0, 60) }
   };
+  if (out.ok) remember(key, out);
 }
 
 /* ---------- 业务 ---------- */
@@ -201,9 +228,7 @@ exports.handler = async function (event) {
   if (allowList.length) {
     const og = String(hdrs.origin || hdrs.Origin || '').replace(/\/+$/, '');
     // 支持 * 通配（例如 https://*.doubao.link），没有 Origin 的请求（服务器直连）放行
-    const selfHost = String(hdrs['x-forwarded-host'] || hdrs.host || '');
-    const selfOk = !!selfHost && og === ('https://' + selfHost);
-    const okOrigin = !og || selfOk || allowList.some(function (pat) {
+    const okOrigin = !og || allowList.some(function (pat) {
       const re = new RegExp('^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
       return re.test(og);
     });
@@ -220,7 +245,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf4', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf5', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
