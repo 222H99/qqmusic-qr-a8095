@@ -2464,11 +2464,11 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
               <img id="qqQrImg" alt="QQ 登录二维码">
               <div class="qq-qrtip" id="qqQrTip">用手机 QQ 扫一扫</div>
             </div>
-            <div class="qq-fold" id="qqFold">手动填 Cookie（不用扫码时）<span>▾</span></div>
+            <div class="qq-fold" id="qqFold">不扫码：填 QQ 号 / Cookie<span>▾</span></div>
             <div id="qqManual" style="display:none">
-              <textarea id="qqCookie" class="qq-ta" placeholder="粘贴 y.qq.com 登录后的整段 Cookie"></textarea>
+              <textarea id="qqCookie" class="qq-ta" placeholder="（可选）粘贴 y.qq.com 的整段 Cookie"></textarea>
               <div class="qq-t" style="margin-top:10px">QQ 号</div>
-              <input id="qqUin" class="qq-in" placeholder="用来读你自己的歌单，例如 123456789" inputmode="numeric" autocomplete="off">
+              <input id="qqUin" class="qq-in" placeholder="你的 QQ 号，例如 123456789（只填这个也能看公开歌单）" inputmode="numeric" autocomplete="off">
               <div class="mu-acts" style="margin-top:12px">
                 <button class="mu-pill main" id="qqSave">保存并验证</button>
               </div>
@@ -3464,7 +3464,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v128';
+const APP_VER = 'v129';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11095,7 +11095,8 @@ async function qqFetchMe() {
   return true;
 }
 async function qqMyLists() {
-  const d = await qqReq('/playlists', 15000);
+  const c0 = qqCfg();
+  const d = await qqReq('/playlists' + (c0.uin ? ('?uin=' + encodeURIComponent(c0.uin)) : ''), 15000);
   return ((d && d.list) || []).filter(function (x) { return x && x.id; });
 }
 async function qqPlaylistSongs(disstid) {
@@ -11266,7 +11267,7 @@ async function qqSaveCfg() {
   m.qqCookie = String(($('#qqCookie') && $('#qqCookie').value) || '').trim();
   m.qqUin = String(($('#qqUin') && $('#qqUin').value) || '').replace(/\D/g, '');
   try { await kvSet('music', m); } catch (e) { }
-  toast('已保存');
+  toast(m.qqUin && !m.qqCookie ? ('已保存，正在读 ' + m.qqUin + ' 的公开歌单…') : '已保存');
   renderMusic();
   qqLoadPage();
 }
@@ -11280,16 +11281,15 @@ async function qqLoadPage() {
   if (box) box.innerHTML = '';
   if (me) me.innerHTML = '';
   const m0 = musicS();
-  if (!m0.qqCookie) {
-    if (st) st.innerHTML = c.isDefault
-      ? '点「扫码登录」，用手机 QQ 扫一下就能出你自己的码。<br>谁扫是谁的，登录态只存自己这台设备。'
-      : '还没登录 QQ 音乐，点上面「扫码登录」用手机 QQ 扫一下。<br>登录态只存在你这台设备上，不会上传到站点。';
+  const hasId = !!(m0.qqCookie || m0.qqUin);
+  if (!hasId) {
+    if (st) st.innerHTML = '点「扫码登录」用手机 QQ 扫一下；<br>或者只填你的 QQ 号（下面「不扫码」里），也能看头像和公开歌单。';
     return;
   }
   if (st) st.textContent = '正在读取歌单…';
   if (qrBox) qrBox.style.display = 'none';
   const nick = m0.qqNick || (m0.qqUin ? ('QQ ' + m0.qqUin) : 'QQ 音乐');
-  const pic = m0.qqAvatar || '';
+  const pic = m0.qqAvatar || (m0.qqUin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + m0.qqUin + '&s=100') : '');
   if (me) {
     me.innerHTML = '<div class="nl-me">' +
       (pic ? '<div class="mu-me-ava"><img src="' + esc(pic) + '" alt=""></div>' : '<div class="mu-me-ava">' + svg('music') + '</div>') +
@@ -11705,14 +11705,15 @@ function renderMusic() {
   const n = m.tracks.length;
   const u = neUser(), ck = !!neCookie();
   const cur = muTrack();
-  const qOn = !!m.qqCookie;
+  const qOn = !!(m.qqCookie || m.qqUin);
   const qNick = m.qqNick || (m.qqUin ? ('QQ ' + m.qqUin) : 'QQ 音乐');
+  const qAva = m.qqAvatar || (m.qqUin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + m.qqUin + '&s=100') : '');
   const topName = (u && u.nickname) ? u.nickname : (qOn ? qNick : '');
   if ($('#muSub')) $('#muSub').textContent = topName || '我的歌单';
   const ava = (u && u.avatar)
     ? '<div class="mu-me-ava"><img src="' + esc(u.avatar) + '" alt=""></div>'
-    : (qOn && m.qqAvatar)
-      ? '<div class="mu-me-ava"><img src="' + esc(m.qqAvatar) + '" alt=""></div>'
+    : (qOn && qAva)
+      ? '<div class="mu-me-ava"><img src="' + esc(qAva) + '" alt=""></div>'
       : '<div class="mu-me-ava">' + (topName ? esc(String(topName).slice(0, 1)) : svg('music')) + '</div>';
   const sub = (u && u.nickname)
     ? ('网易云 · ' + u.nickname + ' · ' + n + ' 首')
@@ -12090,7 +12091,7 @@ let _qqPlCache = null;
 async function qqFillMyLists(force) {
   const box = $('#muQqPlBox'); if (!box) return;
   const c = qqCfg();
-  if (!c.cookie) { box.innerHTML = ''; return; }
+  if (!c.cookie && !c.uin) { box.innerHTML = ''; return; }
   if (!force && _qqPlCache && (Date.now() - _qqPlCache.ts) < 60000) { paint(_qqPlCache.list); return; }
   let list = [];
   try { list = await qqMyLists(); } catch (e) { box.innerHTML = ''; return; }
