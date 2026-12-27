@@ -3464,7 +3464,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v127';
+const APP_VER = 'v128';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11121,7 +11121,7 @@ async function qqImportPlaylist(id, name) {
   toast(add ? ('已导入 ' + add + ' 首') : '这个歌单已经在里面了', 2200);
 }
 function qqReload() { return qqLoadPage(); }
-let qqQrTimer = 0, qqQrKey = '', qqPolling = false;
+let qqQrTimer = 0, qqQrKey = '', qqPolling = false, qqQrTries = 0;
 function qqQrStop() { if (qqQrTimer) { clearInterval(qqQrTimer); qqQrTimer = 0; } }
 function qqQrHide() { qqQrStop(); qqQrKey = ''; const b = $('#qqQrBox'); if (b) b.style.display = 'none'; }
 async function qqQrLogin() {
@@ -11144,6 +11144,7 @@ async function qqQrLogin() {
   if (tip) tip.innerHTML = '<b>用手机 QQ 扫一扫</b><br>扫完在手机上点确认，这里会自动进去';
   qqQrStop();
   qqPolling = false;
+  qqQrTries = 0;
   qqQrTimer = setInterval(function () { if (!qqPolling && qqQrKey) qqQrPoll(); }, 700);
 }
 async function qqQrPoll() {
@@ -11174,11 +11175,18 @@ async function qqQrPollOnce() {
     m.qqAvatar = m.qqUin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + m.qqUin + '&s=100') : '';
     musicSave();
     if (!d.cookie) {
+      /* 腾讯已经认了账号，只是凭证没兑换出来：别停，继续轮询，服务端那边还会再试 */
+      qqQrTries++;
       const g = d.dbg || {};
-      const line = 'debug: fetched=' + String(g.fetched) + ' cookies=' + String(g.cookies) + ' uin=' + String(g.uin || '-') + ' key=' + String(g.key);
-      if (tip) tip.innerHTML = '已确认账号' + (d.uin ? ('（' + esc(String(d.uin)) + '）') : '') + '，但没换到登录凭证<br><small>' + esc(line) + '</small><br><b>点「刷新二维码」重扫一次</b>';
-      const st = $('#qqStat');
-      if (st) st.innerHTML = '<small style="color:#b26a00">' + esc(line) + '</small>';
+      const line = 'fetched=' + String(g.fetched) + ' cookies=' + String(g.cookies) + ' uin=' + String(g.uin || '-') + ' key=' + String(g.key);
+      if (qqQrTries <= 8) {
+        if (tip) tip.innerHTML = '<b>已确认账号' + (d.uin ? ('（' + esc(String(d.uin)) + '）') : '') + '，正在兑换登录凭证…</b><br><small>第 ' + qqQrTries + ' 次 · ' + esc(line) + '</small>';
+        const st0 = $('#qqStat');
+        if (st0) st0.innerHTML = '<small style="color:#b26a00">' + esc(line) + '</small>';
+        return;
+      }
+      if (tip) tip.innerHTML = '已确认账号，但一直没换到登录凭证<br><small>' + esc(line) + '</small><br><b>点「刷新二维码」重扫一次</b>';
+      qqQrStop();
       return;
     }
     if (tip) tip.innerHTML = '<b>登录成功</b>' + (d.nick ? ('　' + esc(d.nick)) : '');
