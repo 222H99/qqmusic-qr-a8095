@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v131';
+const APP_VER = 'v132';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3541,7 +3541,10 @@ const ICON = {
   personAdd: '<circle cx="9.8" cy="8.4" r="3.3"/><path d="M3.6 19.4c.8-3.1 3.1-4.8 6.2-4.8 1 0 1.9.2 2.7.6"/><path d="M17.4 13.2v6.2M14.3 16.3h6.2"/>',
   reply: '<path d="M9 14.4L4 9.4l5-5"/><path d="M20 20.2v-7.4a4.2 4.2 0 00-4.2-4.2H4"/>',
   camera: '<path d="M4 8.8h2.4l1.3-2.2h8.6l1.3 2.2H20a1.7 1.7 0 011.7 1.7v7.2A1.7 1.7 0 0120 19.4H4a1.7 1.7 0 01-1.7-1.7v-7.2A1.7 1.7 0 014 8.8z"/><circle cx="12" cy="13.6" r="3.1"/>',
-  repeat: '<path d="M4.6 9.4A5.4 5.4 0 0110 4.6h6.4"/><path d="M13.6 2.4l2.8 2.2-2.8 2.2"/><path d="M19.4 14.6A5.4 5.4 0 0114 19.4H7.6"/><path d="M10.4 21.6l-2.8-2.2 2.8-2.2"/>'
+  repeat: '<path d="M4.6 9.4A5.4 5.4 0 0110 4.6h6.4"/><path d="M13.6 2.4l2.8 2.2-2.8 2.2"/><path d="M19.4 14.6A5.4 5.4 0 0114 19.4H7.6"/><path d="M10.4 21.6l-2.8-2.2 2.8-2.2"/>',
+  repeat1: '<path d="M4.6 9.4A5.4 5.4 0 0110 4.6h6.4"/><path d="M13.6 2.4l2.8 2.2-2.8 2.2"/><path d="M19.4 14.6A5.4 5.4 0 0114 19.4H7.6"/><path d="M10.4 21.6l-2.8-2.2 2.8-2.2"/><path d="M10.6 9.6l1.6-.9v5.6"/>',
+  shuffle: '<path d="M3.4 6.6h2.8l8.4 9.4h4.2"/><path d="M16.8 13.4l2.4 2.6-2.4 2.6"/><path d="M3.4 17.6h2.8l2.6-3"/><path d="M12.2 9.6l2.4-3h4.2"/><path d="M16.8 4l2.4 2.6-2.4 2.6"/>',
+  order: '<path d="M4.4 7.2h8.6M4.4 12h8.6M4.4 16.8h5.6"/><path d="M15 12h5"/><path d="M17.6 9.4l2.6 2.6-2.6 2.6"/>'
 };
 const svg = (k, cls = '') => '<svg class="ico ' + cls + '" viewBox="0 0 24 24">' + (ICON[k] || '') + '</svg>';
 
@@ -6001,31 +6004,45 @@ async function importCardsJSON(file) {
 /* 动图识别：GIF 或带 ANIM/ANMF 块的动态 WebP */
 async function isAnimatedImg(f) {
   try {
-    const buf = await f.slice(0, 96).arrayBuffer();
+    const buf = await f.slice(0, 512).arrayBuffer();
     const b = new Uint8Array(buf);
     let head = '';
     for (let i = 0; i < b.length; i++) head += String.fromCharCode(b[i]);
     if (head.slice(0, 4) === 'GIF8') return true;
-    if (head.indexOf('ANIM') >= 0 || head.indexOf('ANMF') >= 0) return true;
+    if (head.indexOf('ANIM') >= 0 || head.indexOf('ANMF') >= 0) return true;   /* 动态 WebP */
+    if (head.indexOf('acTL') >= 0) return true;                                /* APNG */
     return false;
   } catch (e) { return false; }
 }
 async function importStickerFiles(files) {
   if (!files || !files.length) return;
-  toast('正在导入 ' + files.length + ' 张…');
-  let ok = 0, anim = 0, big = 0, saved = 0, before = 0;
-  for (const f of Array.from(files)) {
+  const all = Array.from(files).slice(0, 60);
+  const many = all.length > files.length;
+  toast('正在导入 0/' + all.length + '…', 60000);
+  let ok = 0, anim = 0, big = 0, saved = 0, before = 0, n = 0;
+  for (const f of all) {
+    n++;
+    toast('正在导入 ' + n + '/' + all.length + '…', 60000);
     try {
       const isAnim = await isAnimatedImg(f);
       let blob;
       if (isAnim) {
         if (f.size > 12 * 1024 * 1024) { big++; continue; }
-        /* 动图也压：缩尺寸 + 抽帧 + 减色，压完比原图小才用压缩版 */
-        const small = await shrinkAnim(f);
+        /* 动图一律自动压缩：缩尺寸 + 抽帧 + 减色；压完还大就再来一轮更狠的 */
+        const small0 = await shrinkAnim(f);
+        let small = small0;
+        if (small && small.size > 480 * 1024) {
+          const s2 = await shrinkAnim(f, 150, 16);
+          if (s2 && s2.size < small.size) small = s2;
+        }
         blob = small && small.size < f.size ? small : f.slice(0, f.size, f.type || 'image/gif');
         before += f.size; saved += Math.max(0, f.size - blob.size);
       } else {
         blob = await compressImage(f, 480, .86, true);
+        if (blob.size > 360 * 1024) {
+          const b2 = await compressImage(f, 320, .8, true);
+          if (b2.size < blob.size) blob = b2;
+        }
       }
       const assetId = await saveAsset(blob);
       const impOwner = stickerOwnerOf(S.ui.stickerOwner);
@@ -6040,10 +6057,11 @@ async function importStickerFiles(files) {
   renderStickerPanel(); renderStickersPage();
   if (ok) {
     let msg = '已导入 ' + ok + ' 张表情';
-    if (anim) msg += '，其中动图 ' + anim + ' 张';
+    if (anim) msg += '（动图 ' + anim + ' 张，已自动压缩）';
     if (saved > 4096) msg += '，省了 ' + fmtSize(saved);
     if (big) msg += '；' + big + ' 张超过 12MB 跳过';
-    toast(msg, 2200);
+    if (many) msg += '；一次最多 60 张';
+    toast(msg, 2600);
   } else toast(big ? '动图太大了，请换 12MB 以内的' : '导入失败，请换张图片试试');
 }
 /* 动态图压缩：GIF / 动态 WebP → 缩小到 240、最多 40 帧、216 色，重新编码成 GIF */
@@ -6102,8 +6120,8 @@ function encodeGifFrames(ow, oh, frames, delays) {
   const len = gw.end();
   return new Blob([out.slice(0, len)], { type: 'image/gif' });
 }
-async function shrinkAnim(file) {
-  const MAXSIDE = 200, MAXFRAMES = 24;
+async function shrinkAnim(file, MAXSIDE, MAXFRAMES) {
+  MAXSIDE = MAXSIDE || 200; MAXFRAMES = MAXFRAMES || 24;
   try {
     if (!(await loadOmggif())) return null;
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -11417,7 +11435,7 @@ function muBindAudio() {
   muBound = true;
   a.addEventListener('timeupdate', muTick);
   a.addEventListener('loadedmetadata', muTick);
-  a.addEventListener('ended', function () { muNext(1); });
+  a.addEventListener('ended', function () { muNext(1, true); });
   a.addEventListener('play', muPaint);
   a.addEventListener('pause', muPaint);
   a.addEventListener('error', function () {
@@ -11522,17 +11540,35 @@ function muPlayPause() {
   if (a.paused) { const pr = a.play(); if (pr && pr.catch) pr.catch(function () { }); }
   else a.pause();
 }
-function muNext(dir) {
+/* 播放模式：列表循环 / 单曲 / 随机 / 顺序(播完停)，每种一个图标 */
+const MU_LOOPS = [['all', 'repeat', '列表循环'], ['one', 'repeat1', '单曲循环'], ['shuffle', 'shuffle', '随机播放'], ['off', 'order', '顺序播放 · 播完停']];
+function muRandIdx() {
+  const m = musicS(); const n = m.tracks.length;
+  if (n <= 1) return m.cur;
+  let i = m.cur;
+  for (let k = 0; k < 16 && i === m.cur; k++) i = Math.floor(Math.random() * n);
+  return i;
+}
+function muNext(dir, auto) {
   const m = musicS();
   if (!m.tracks.length) return;
-  if (m.loop === 'one' && dir > 0) { const a = muAudioEl(); a.currentTime = 0; a.play().catch(function () { }); return; }
+  const a = muAudioEl();
+  if (m.loop === 'one' && dir > 0) { try { a.currentTime = 0; } catch (e) { } const pr = a.play(); if (pr && pr.catch) pr.catch(function () { }); return; }
+  if (m.loop === 'shuffle') { muLoad(muRandIdx(), true); return; }
+  if (m.loop === 'off' && dir > 0 && auto && m.cur >= m.tracks.length - 1) {
+    try { a.pause(); a.currentTime = 0; } catch (e) { }
+    muPaint(); toast('顺序播放 · 已经是最后一首', 1400); return;
+  }
   muLoad((m.cur < 0 ? 0 : m.cur) + (dir || 1), true);
 }
 function muLoopNext() {
   const m = musicS();
-  m.loop = m.loop === 'all' ? 'one' : (m.loop === 'one' ? 'off' : 'all');
+  const order = MU_LOOPS.map(function (x) { return x[0]; });
+  const i = Math.max(0, order.indexOf(m.loop));
+  m.loop = order[(i + 1) % order.length];
   musicSave(); muPaint();
-  toast(m.loop === 'all' ? '列表循环' : (m.loop === 'one' ? '单曲循环' : '播完停止'));
+  const hit = MU_LOOPS.find(function (x) { return x[0] === m.loop; }) || MU_LOOPS[0];
+  toast(hit[2], 1400);
 }
 let muLyrLines = [], muLyrFor = '', muLyrIdx = -1;
 async function muLyrLoad(t) {
@@ -11599,7 +11635,13 @@ function muPaint() {
   }
   if ($('#mpDisc')) $('#mpDisc').classList.toggle('spin', !!playing);
   if ($('#mpToggle')) $('#mpToggle').innerHTML = svg(playing ? 'pause' : 'play');
-  if ($('#mpLoop')) { $('#mpLoop').innerHTML = svg('repeat'); $('#mpLoop').style.opacity = m.loop === 'off' ? .42 : (m.loop === 'one' ? 1 : .82); }
+  if ($('#mpLoop')) {
+    const hit = (MU_LOOPS.find(function (x) { return x[0] === m.loop; }) || MU_LOOPS[0]);
+    $('#mpLoop').innerHTML = svg(hit[1]);
+    $('#mpLoop').style.opacity = m.loop === 'shuffle' ? 1 : (m.loop === 'off' ? .62 : .9);
+    $('#mpLoop').setAttribute('aria-label', hit[2]);
+    $('#mpLoop').title = hit[2];
+  }
   if ($('#mpMute')) { $('#mpMute').innerHTML = svg('music'); $('#mpMute').style.opacity = (m.vol ? .9 : .4); }
   if ($('#muMiniName')) $('#muMiniName').textContent = t ? t.title : '—';
   if ($('#muMiniArt')) $('#muMiniArt').textContent = t ? (t.artist || '未知歌手') : '—';
