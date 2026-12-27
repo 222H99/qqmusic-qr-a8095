@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v135';
+const APP_VER = 'v136';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9910,6 +9910,8 @@ function renderCredits() {
         '字卡这套玩法的灵感来自 milk 的字卡，致谢。') +
       block('进站问答', '「需正确回答问题才能进入」的模式 · mochi 作者 @言序 <span class="cr-id">ID 1842523578</span>',
         '进站前先答对问题才放行的形式，借鉴于 mochi。') +
+      block('共用表情 · 个人表情包', 'mochi 作者 @言序 <span class="cr-id">ID 1842523578</span>',
+        '表情包分「我的 / 对方的 / 共同的」、各用各的这套做法，借鉴于 mochi。') +
     '</div>' +
     '<div class="sec-title" style="margin:12px 0 2px 18px">协助与致谢</div>' +
     '<div class="cr-wrap">' +
