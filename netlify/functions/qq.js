@@ -126,9 +126,10 @@ async function qrCheck(key) {
       if (m3) uin = m3[1];
     } catch (e) { }
   }
+  const cookieOut = fetched ? jarStr(j) : '';
   return {
     code: '0', msg: msg, nick: nick || (uin ? ('QQ ' + uin) : ''), uin: uin,
-    cookie: uin ? jarStr(j) : '', ok: !!uin,
+    cookie: cookieOut, ok: !!(cookieOut && cookieOut.length > 10),
     dbg: { fetched: fetched, cookies: j.size, uin: uin, url: String(finalUrl).slice(0, 80) }
   };
 }
@@ -217,7 +218,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf3', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf4', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
