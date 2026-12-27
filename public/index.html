@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v130';
+const APP_VER = 'v131';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4480,8 +4480,8 @@ async function deliverReply(chatId) {
   const chat = S.chats.find(c => c.id === (chatId || S.chatId)) || currentChat();
   if (!chat) return;
   const r = pickReply(chat);
-  /* TA 可以用自己的表情，也可以用我的 */
-  const taSt = stickersOf('ta', chat.id).concat(stickersOf('me', chat.id));
+  /* 各用各的：TA 只从「TA 的 + 共同」里挑 */
+  const taSt = stickersForTa(chat.id);
   let m, tplTa = null;
   const patRate = (S.settings.patRate == null ? 5 : Number(S.settings.patRate));
   const joinRate = (S.settings.joinRate == null ? 5 : Number(S.settings.joinRate));
@@ -6028,7 +6028,9 @@ async function importStickerFiles(files) {
         blob = await compressImage(f, 480, .86, true);
       }
       const assetId = await saveAsset(blob);
-      const st = { id: uid(), assetId, ts: Date.now() + ok, owner: S.ui.stickerOwner === 'ta' ? 'ta' : 'me', chatId: S.chatId, anim: !!isAnim };
+      const impOwner = stickerOwnerOf(S.ui.stickerOwner);
+      const impCid = (S.ui.panel === 'emoji' && S.chatId) ? S.chatId : (S.ui.stickerChatId || S.chatId);
+      const st = { id: uid(), assetId, ts: Date.now() + ok, owner: impOwner, chatId: impCid, anim: !!isAnim };
       await dbPut('stickers', st);
       S.stickers.push(st);
       if (isAnim) anim++;
@@ -6188,20 +6190,26 @@ function stickersOf(owner, chatId) {
   const cid = chatId || S.ui.stickerChatId || S.chatId;
   return S.stickers.filter(s => (s.owner || 'me') === owner && (!cid || s.chatId === cid));
 }
+/* 三组各用各的：我的 / TA 的 / 共同的。
+   我发的时候只能从「我的 + 共同」里挑，TA 自动发只能用「TA 的 + 共同」——三组互不串用。 */
+function stickerOwnerOf(v) { return v === 'ta' ? 'ta' : (v === 'both' ? 'both' : 'me'); }
+function stickersForMe(chatId) { const c = chatId || S.chatId || stickerChatId(); return stickersOf('me', c).concat(stickersOf('both', c)); }
+function stickersForTa(chatId) { const c = chatId || S.chatId || stickerChatId(); return stickersOf('ta', c).concat(stickersOf('both', c)); }
 function stickerChatId() { return S.ui.stickerChatId || S.chatId; }
 function renderStickersPage() {
-  const owner = S.ui.stickerOwner === 'ta' ? 'ta' : 'me';
+  const owner = stickerOwnerOf(S.ui.stickerOwner);
   if (!S.ui.stickerChatId || !S.chats.some(c => c.id === S.ui.stickerChatId)) S.ui.stickerChatId = S.chatId || (S.chats[0] || {}).id;
   const cid = stickerChatId();
   const cur = S.chats.find(c => c.id === cid);
   const list = stickersOf(owner, cid);
-  $('#stSub').textContent = (cur ? cur.name + ' · ' : '') + (owner === 'ta' ? 'TA 的表情 · ' : '我的表情 · ') + list.length + ' 张';
+  const oName = owner === 'ta' ? 'TA 的表情' : (owner === 'both' ? '共同的表情' : '我的表情');
+  $('#stSub').textContent = (cur ? cur.name + ' · ' : '') + oName + ' · ' + list.length + ' 张';
   const tabs = $('#stTabs');
   if (tabs) {
     tabs.innerHTML =
       '<div class="chips" id="stChats" style="margin-bottom:8px">' + S.chats.map(c =>
         '<button class="chip' + (c.id === cid ? ' on' : '') + '" data-sc="' + c.id + '">' + esc(c.name || 'TA') + '</button>').join('') + '</div>' +
-      '<div class="chips">' + [['me', '我的表情'], ['ta', 'TA 的表情']].map(([id, nm]) =>
+      '<div class="chips">' + [['me', '我的'], ['ta', 'TA 的'], ['both', '共同的']].map(([id, nm]) =>
         '<button class="chip' + (owner === id ? ' on' : '') + '" data-so="' + id + '">' + nm + ' · ' + stickersOf(id, cid).length + '</button>').join('') + '</div>';
     tabs.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { S.ui.stickerChatId = b.dataset.sc; renderStickersPage(); });
     tabs.querySelectorAll('[data-so]').forEach(b => b.onclick = () => { S.ui.stickerOwner = b.dataset.so; renderStickersPage(); });
@@ -6245,13 +6253,15 @@ function togglePanel(kind) {
 }
 function renderStickerPanel() {
   if (S.ui.panel !== 'emoji') return;
+  /* 聊天面板里只有「我的 / 共同的」两组；若刚在设置页停在 TA 的分组，回来时归到「我的」 */
+  if (S.ui.stickerOwner === 'ta') S.ui.stickerOwner = 'me';
   const p = $('#panel');
-  const owner = S.ui.stickerOwner === 'ta' ? 'ta' : 'me';
+  const owner = S.ui.stickerOwner === 'both' ? 'both' : 'me';
   const list = stickersOf(owner, S.chatId);
   const curChat = currentChat();
   p.innerHTML =
-    '<div class="pane-head"><span>表情包' + (curChat ? ' · ' + esc(curChat.name || 'TA') : '') + ' · ' + (owner === 'ta' ? 'TA 的 ' : '我的 ') + list.length + ' 张</span><span class="pane-sub">动图可导入 · 点发送 · 长按删除</span></div>' +
-    '<div class="st-tabs">' + [['me', '我的表情'], ['ta', 'TA 的表情']].map(([id, nm]) =>
+    '<div class="pane-head"><span>表情包' + (curChat ? ' · ' + esc(curChat.name || 'TA') : '') + ' · ' + (owner === 'both' ? '共同的 ' : '我的 ') + list.length + ' 张</span><span class="pane-sub">动图可导入 · 点发送 · 长按删除</span></div>' +
+    '<div class="st-tabs">' + [['me', '我的'], ['both', '共同的']].map(([id, nm]) =>
       '<button class="chip' + (owner === id ? ' on' : '') + '" data-so="' + id + '">' + nm + '</button>').join('') + '</div>' +
     '<div class="sticker-grid">' +
     '<button class="sticker-add" id="stickerAdd">' + svg('plus') + '<span>导入</span></button>' +
