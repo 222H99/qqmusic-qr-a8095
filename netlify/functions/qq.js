@@ -199,7 +199,12 @@ exports.handler = async function (event) {
   const allowList = String(process.env.ALLOW_ORIGIN || '').split(',').map(function (x) { return x.trim().replace(/\/+$/, ''); }).filter(Boolean);
   if (allowList.length) {
     const og = String(hdrs.origin || hdrs.Origin || '').replace(/\/+$/, '');
-    if (og && allowList.indexOf(og) < 0) return out({ ok: false, error: '这个服务只给指定站点用' }, 403);
+    // 支持 * 通配（例如 https://*.doubao.link），没有 Origin 的请求（服务器直连）放行
+    const okOrigin = !og || allowList.some(function (pat) {
+      const re = new RegExp('^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
+      return re.test(og);
+    });
+    if (!okOrigin) return out({ ok: false, error: '这个服务只给指定站点用' }, 403);
   }
 
   let p = event.path || '/';
@@ -212,7 +217,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf2', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf3', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
