@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v136';
+const APP_VER = 'v137';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4473,13 +4473,15 @@ function scheduleReply() {
   }
   S.typing = 0; renderNav();
 }
-async function deliverReply(chatId) {
+async function deliverReply(chatId, depth) {
+  depth = depth || 0;
   const chat = S.chats.find(c => c.id === (chatId || S.chatId)) || currentChat();
   if (!chat) return;
   const r = pickReply(chat);
   /* 各用各的：TA 只从「TA 的 + 共同」里挑 */
   const taSt = stickersForTa(chat.id);
   let m, tplTa = null;
+  let countsAsReply = true;
   const patRate = (S.settings.patRate == null ? 5 : Number(S.settings.patRate));
   const joinRate = (S.settings.joinRate == null ? 5 : Number(S.settings.joinRate));
   const joinCount = clamp(parseInt(S.settings.joinCount, 10) || 2, 2, 5);
@@ -4491,11 +4493,13 @@ async function deliverReply(chatId) {
     setTimeout(function () { try { deliverReply(chat.id); } catch (e) { } }, 1600);
     return;
   }
-  if (Math.random() * 100 < patRate) {
+  if (depth === 0 && Math.random() * 100 < patRate) {
     const pool = patPool();
     const txt = pool[Math.floor(Math.random() * pool.length)];
     const nm = chatRemark(chat);   /* 聊天页显示备注 */
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'pat', text: /^拍/.test(txt) ? (nm + ' ' + txt) : (nm + ' 拍了拍你，' + txt), chatId: chat.id };
+    countsAsReply = false;         /* 拍一拍只是随手动作，不抵掉一条回复 */
+    r.text = '[拍了拍]';
   } else if (pct('redRate')) {
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'red', chatId: chat.id, amount: RED_AMT[Math.floor(Math.random() * RED_AMT.length)], opened: false };
     r.text = '[红包]';
@@ -4543,8 +4547,13 @@ async function deliverReply(chatId) {
     if (lastMine) m.quote = { side: 'me', name: S.settings.myName || '我', text: previewText(lastMine), id: lastMine.id };
   }
   await dbPut('messages', m);
-  S.replyDebt = Math.max(0, (Number(S.replyDebt) || 0) - 1);
-  S.replyDone = (Number(S.replyDone) || 0) + 1;
+  if (countsAsReply) {
+    S.replyDebt = Math.max(0, (Number(S.replyDebt) || 0) - 1);
+    S.replyDone = (Number(S.replyDone) || 0) + 1;
+  } else {
+    /* 拍一拍不算回复：欠你的那条隔一会儿补回来 */
+    setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1500 + Math.random() * 1500);
+  }
   const mcEl = document.getElementById('miniChat');
   const miniOpen = !!(mcEl && mcEl.classList.contains('show'));
   const viewing = S.chatId === chat.id && $('#vChat').classList.contains('show');
