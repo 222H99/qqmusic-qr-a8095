@@ -3464,7 +3464,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v126';
+const APP_VER = 'v127';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11121,7 +11121,7 @@ async function qqImportPlaylist(id, name) {
   toast(add ? ('已导入 ' + add + ' 首') : '这个歌单已经在里面了', 2200);
 }
 function qqReload() { return qqLoadPage(); }
-let qqQrTimer = 0, qqQrKey = '';
+let qqQrTimer = 0, qqQrKey = '', qqPolling = false;
 function qqQrStop() { if (qqQrTimer) { clearInterval(qqQrTimer); qqQrTimer = 0; } }
 function qqQrHide() { qqQrStop(); qqQrKey = ''; const b = $('#qqQrBox'); if (b) b.style.display = 'none'; }
 async function qqQrLogin() {
@@ -11143,9 +11143,16 @@ async function qqQrLogin() {
   if (img) img.src = d.img;
   if (tip) tip.innerHTML = '<b>用手机 QQ 扫一扫</b><br>扫完在手机上点确认，这里会自动进去';
   qqQrStop();
-  qqQrTimer = setInterval(qqQrPoll, 2500);
+  qqPolling = false;
+  qqQrTimer = setInterval(function () { if (!qqPolling && qqQrKey) qqQrPoll(); }, 700);
 }
 async function qqQrPoll() {
+  if (!qqQrKey) return qqQrStop();
+  qqPolling = true;
+  try { await qqQrPollOnce(); } catch (e) { }
+  qqPolling = false;
+}
+async function qqQrPollOnce() {
   if (!qqQrKey) return qqQrStop();
   const tip = $('#qqQrTip');
   let d = null;
@@ -11156,7 +11163,7 @@ async function qqQrPoll() {
   }
   if (!d) return;
   if (d.code === '66') return;
-  if (d.code === '67') { if (tip) tip.innerHTML = '<b>已扫码，请在手机上点确认</b>'; return; }
+  if (d.code === '67') { if (tip) tip.innerHTML = '<b>已扫码，请在手机上点确认</b><br><small>点完确认，这里最多 10 秒会自己跳过去</small>'; return; }
   if (d.code === '65') { qqQrStop(); if (tip) tip.innerHTML = '二维码过期了<br><b>点「刷新二维码」</b>'; return; }
   if (d.code === '0') {
     qqQrStop();
