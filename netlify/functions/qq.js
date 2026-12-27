@@ -201,7 +201,9 @@ exports.handler = async function (event) {
   if (allowList.length) {
     const og = String(hdrs.origin || hdrs.Origin || '').replace(/\/+$/, '');
     // 支持 * 通配（例如 https://*.doubao.link），没有 Origin 的请求（服务器直连）放行
-    const okOrigin = !og || allowList.some(function (pat) {
+    const selfHost = String(hdrs['x-forwarded-host'] || hdrs.host || '');
+    const selfOk = !!selfHost && og === ('https://' + selfHost);
+    const okOrigin = !og || selfOk || allowList.some(function (pat) {
       const re = new RegExp('^' + pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$');
       return re.test(og);
     });
