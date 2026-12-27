@@ -207,14 +207,12 @@ async function apiPlaylists(j, uin) {
     const data = ((d && d.req) || {}).data || {};
     const arr = data.v_playlist || data.disslist || [];
     arr.forEach(function (x) {
-      const id = x.dissid || x.tid || x.dirId || x.dirid;
+      const id = x.tid || x.dissid || x.dirId || x.dirid;
       if (!id) return;
-      out.push({
-        id: String(id),
-        name: x.dissname || x.title || '未命名歌单',
-        cover: x.logo || x.picurl || x.cover || '',
-        count: x.song_count || x.songnum || x.song_cnt || 0
-      });
+      const nm = x.dirName || x.dissname || x.title || x.name || '未命名歌单';
+      const cv = x.picUrl || x.bigpicUrl || x.logo || x.picurl || x.cover || '';
+      const ct = x.songNum || x.song_count || x.songnum || x.song_cnt || 0;
+      out.push({ id: String(id), name: String(nm), cover: String(cv).replace(/^http:/, 'https:'), count: ct });
     });
   } catch (e) { }
   if (out.length) return out;
@@ -285,7 +283,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf9', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf10', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
