@@ -188,11 +188,46 @@ function songRow(x) {
     dur: Number(x.interval) || 0
   };
 }
+async function apiUserInfo(j) {
+  try {
+    const d = await qqPost({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } }, j);
+    const data = ((d && d.req) || {}).data || {};
+    const u = data.creator || data.user || data.visit || data || {};
+    const nick = u.nick || u.nickname || u.name || '';
+    const uin = String(u.uin || '').replace(/\D/g, '');
+    return { nick: nick, uin: uin, avatar: uin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + uin + '&s=100') : '' };
+  } catch (e) { return { nick: '', uin: '', avatar: '' }; }
+}
 async function apiPlaylists(j, uin) {
-  const d = await qqFetchJson('https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?hostuin=' + uin
-    + '&inCharset=utf8&outCharset=utf-8&notice=0&format=json&uin=' + uin + '&needNewCode=1&g_tk=5381', j);
-  const list = ((d && d.data) || {}).disslist || [];
-  return list.map(function (x) { return { id: String(x.dissid), name: x.dissname, cover: x.logo || '', count: x.song_count || 0 }; });
+  const out = [];
+  /* 新接口：musicu GetPlaylistByUin */
+  try {
+    const d = await qqPost({ comm: { ct: 24, cv: 0 }, req: { module: 'music.musicasset.PlaylistBaseRead', method: 'GetPlaylistByUin', param: { uin: String(uin), sin: 0, size: 200 } } }, j);
+    const data = ((d && d.req) || {}).data || {};
+    const arr = data.v_playlist || data.disslist || [];
+    arr.forEach(function (x) {
+      const id = x.dissid || x.tid || x.dirId || x.dirid;
+      if (!id) return;
+      out.push({
+        id: String(id),
+        name: x.dissname || x.title || '未命名歌单',
+        cover: x.logo || x.picurl || x.cover || '',
+        count: x.song_count || x.songnum || x.song_cnt || 0
+      });
+    });
+  } catch (e) { }
+  if (out.length) return out;
+  /* 老接口兜底 */
+  try {
+    const d = await qqFetchJson('https://c.y.qq.com/rsc/fcgi-bin/fcg_user_created_diss?hostuin=' + uin
+      + '&inCharset=utf8&outCharset=utf-8&notice=0&format=json&uin=' + uin + '&needNewCode=1&g_tk=5381', j);
+    const list = ((d && d.data) || {}).disslist || [];
+    list.forEach(function (x) {
+      if (!x || !x.dissid) return;
+      out.push({ id: String(x.dissid), name: x.dissname || '未命名歌单', cover: x.logo || '', count: x.song_count || 0 });
+    });
+  } catch (e) { }
+  return out;
 }
 async function apiPlaylist(j, id) {
   const d = await qqFetchJson('https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&disstid='
@@ -249,7 +284,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf5', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf6', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
@@ -259,11 +294,15 @@ exports.handler = async function (event) {
     if (p === '/logout') return out({ ok: true, note: '无状态服务：登录态在浏览器本地' });
     if (p === '/me') {
       if (!j) return out({ ok: false, error: '还没登录' }, 401);
-      const uin = uinOf(j) || q.uin || '';
-      let alive = false;
-      if (uin) { try { await apiPlaylists(j, uin); alive = true; } catch (e) { alive = false; } }
-      if (!alive) return out({ ok: false, error: '登录已过期，请重新扫码' }, 401);
-      return out({ ok: true, uin: uin, nick: q.nick || ('QQ ' + uin), avatar: uin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + uin + '&s=100') : '' });
+      let uin = uinOf(j) || q.uin || '';
+      const info = await apiUserInfo(j);
+      if (info.uin) uin = info.uin;
+      const nick = info.nick || q.nick || (uin ? ('QQ ' + uin) : 'QQ 音乐');
+      const avatar = info.avatar || (uin ? ('https://q1.qlogo.cn/g?b=qq&nk=' + uin + '&s=100') : '');
+      let alive = !!info.nick;
+      if (!alive && uin) { try { const l = await apiPlaylists(j, uin); alive = true; } catch (e) { } }
+      if (!alive) return out({ ok: false, error: '登录已过期，请重新扫码', dbg: { uin: uin } }, 401);
+      return out({ ok: true, uin: uin, nick: nick, avatar: avatar });
     }
     if (p === '/playlists') {
       if (!j) return out({ ok: false, error: '还没登录' }, 401);
