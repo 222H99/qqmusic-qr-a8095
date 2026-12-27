@@ -285,7 +285,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf6', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf8', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
@@ -311,21 +311,19 @@ exports.handler = async function (event) {
       if (!uin) return out({ ok: false, error: '缺少 QQ 号' }, 400);
       return out({ ok: true, list: await apiPlaylists(j, uin) });
     }
+    /* 下面三个接口不登录也能用：匿名读公开歌单 / 取试听地址 / 搜歌 */
     if (p === '/playlist') {
-      if (!j) return out({ ok: false, error: '还没登录' }, 401);
       if (!q.id) return out({ ok: false, error: '缺少歌单 id' }, 400);
-      const r = await apiPlaylist(j, q.id);
-      return out({ ok: true, name: r.name, songs: r.songs });
+      const r = await apiPlaylist(j || jar(), q.id);
+      return out({ ok: true, name: r.name, songs: r.songs, anon: !j });
     }
     if (p === '/songurl') {
-      if (!j) return out({ ok: false, error: '还没登录' }, 401);
       if (!q.mid) return out({ ok: false, error: '缺少 mid' }, 400);
-      return out({ ok: true, url: await apiSongUrl(j, q.mid) });
+      return out({ ok: true, url: await apiSongUrl(j || jar(), q.mid), anon: !j });
     }
     if (p === '/search') {
-      if (!j) return out({ ok: false, error: '还没登录' }, 401);
       if (!q.key && !q.word) return out({ ok: false, error: '缺少关键词' }, 400);
-      return out({ ok: true, songs: await apiSearch(j, q.key || q.word, Number(q.n) || 20) });
+      return out({ ok: true, songs: await apiSearch(j || jar(), q.key || q.word, Number(q.n) || 20), anon: !j });
     }
     return out({ ok: false, error: 'not found', path: p }, 404);
   } catch (e) {
