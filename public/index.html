@@ -2451,27 +2451,17 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
           <div id="qqMe"></div>
           <div class="qq-stat" id="qqStat" style="padding:2px 4px 0"></div>
           <div class="qq-card" style="margin-top:10px">
+            <div class="qq-t">你的 QQ 号</div>
+            <input id="qqUin" class="qq-in" placeholder="例如 123456789" inputmode="numeric" autocomplete="off" spellcheck="false">
+            <div class="qq-t" style="margin-top:14px">Cookie（想看私密歌单和会员曲目再填）</div>
+            <textarea id="qqCookie" class="qq-ta" placeholder="在电脑上登录 y.qq.com，按 F12 打开 Network，随便点一个请求，把 Request Headers 里 Cookie 那一整段复制过来"></textarea>
+            <div class="mu-acts" style="margin-top:12px">
+              <button class="mu-pill main" id="qqSave">保存并验证</button>
+            </div>
             <div class="qq-fold" id="qqApiFold" style="display:none">换成我自己的服务地址<span>▾</span></div>
             <div id="qqApiRow" style="display:none">
               <div class="qq-t">服务地址</div>
               <input id="qqApi" class="qq-in" placeholder="站点默认地址（要换自己的就填这里）" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="mu-acts" style="margin-top:12px">
-              <button class="mu-pill main" id="qqQrBtn">扫码登录</button>
-              <button class="mu-pill ghost" id="qqQrRefresh">刷新二维码</button>
-            </div>
-            <div class="qq-qrbox" id="qqQrBox" style="display:none">
-              <img id="qqQrImg" alt="QQ 登录二维码">
-              <div class="qq-qrtip" id="qqQrTip">用手机 QQ 扫一扫</div>
-            </div>
-            <div class="qq-fold" id="qqFold">不扫码：填 QQ 号 / Cookie<span>▾</span></div>
-            <div id="qqManual" style="display:none">
-              <textarea id="qqCookie" class="qq-ta" placeholder="（可选）粘贴 y.qq.com 的整段 Cookie"></textarea>
-              <div class="qq-t" style="margin-top:10px">QQ 号</div>
-              <input id="qqUin" class="qq-in" placeholder="你的 QQ 号，例如 123456789（只填这个也能看公开歌单）" inputmode="numeric" autocomplete="off">
-              <div class="mu-acts" style="margin-top:12px">
-                <button class="mu-pill main" id="qqSave">保存并验证</button>
-              </div>
             </div>
           </div>
           <div id="qqPlBox"></div>
@@ -2481,7 +2471,7 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
             <button class="mu-pill main" id="qqGo">搜索</button>
           </div>
           <div id="qqRes"></div>
-          <div class="nl-note">· 已经内置扫码服务，直接用，不用自己填地址。<br>· 谁扫码是谁的：登录态只留在自己这台浏览器里，服务端只转发、不存账号，站点公开也不串号。<br>· 想退出：上面用户卡右边点「退出」，本机登录态立刻清空。<br>· 想换成自己的服务：点上面「换成我自己的服务地址」展开再填。<br>· 没配服务也能用：下面搜歌走公开接口，试听档音质。</div>
+          <div class="nl-note">· 只填 QQ 号：看你的头像和全部公开歌单，点一下整单导入。<br>· 再贴一段 Cookie：私密歌单、会员曲目也能读。<br>· Cookie 只存在这台浏览器里，服务端只转发、不存账号。<br>· 想退出：上面用户卡右边点「退出」，本机登录态立刻清空。</div>
         </div>
       </div>
     </section>
@@ -3464,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v129';
+const APP_VER = 'v130';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11212,17 +11202,9 @@ async function qqLogout() {
   try { renderMusic(); } catch (e) { }
 }
 function bindQqPage() {
-  if ($('#qqQrBtn')) $('#qqQrBtn').onclick = qqQrLogin;
-  if ($('#qqQrRefresh')) $('#qqQrRefresh').onclick = qqQrLogin;
   if ($('#qqSave')) $('#qqSave').onclick = qqSaveCfg;
   if ($('#qqGo')) $('#qqGo').onclick = qqShowRes;
   if ($('#qqKw')) $('#qqKw').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); qqShowRes(); } };
-  if ($('#qqFold')) $('#qqFold').onclick = function () {
-    const box = $('#qqManual');
-    const open = box && box.style.display !== 'none';
-    if (box) box.style.display = open ? 'none' : '';
-    $('#qqFold').classList.toggle('open', !open);
-  };
   /* 有内置默认服务地址时，服务地址输入框整块收起来（含高级折叠），普通用户只看扫码 */
   const row = $('#qqApiRow'), fold = $('#qqApiFold');
   if (row && fold) {
@@ -11249,10 +11231,8 @@ function renderQqPage() {
   const qrBox = $('#qqQrBox');
   if (qrBox) qrBox.style.display = 'none';
   if (st) {
-    st.innerHTML = !c.api ? '填 Render 给你的 https://xxx.onrender.com，保存一次，以后只点扫码。'
-      : (musicS().qqCookie ? '' : (c.isDefault
-          ? '已连上站点默认服务，直接点「扫码登录」，用手机 QQ 扫一下就行。登录态只存你这台设备。'
-          : '点「扫码登录」，用手机 QQ 扫一下。每个访问者各登各的，登录态只存自己这台设备。'));
+    st.innerHTML = !c.api ? '还没连上服务，先在下面「换成我自己的服务地址」里填一个。'
+      : (musicS().qqCookie ? '' : '填上 QQ 号保存，就能看到头像和公开歌单；想读私密歌单再贴 Cookie。');
   }
 }
 function openQqPage() {
@@ -11283,7 +11263,7 @@ async function qqLoadPage() {
   const m0 = musicS();
   const hasId = !!(m0.qqCookie || m0.qqUin);
   if (!hasId) {
-    if (st) st.innerHTML = '点「扫码登录」用手机 QQ 扫一下；<br>或者只填你的 QQ 号（下面「不扫码」里），也能看头像和公开歌单。';
+    if (st) st.innerHTML = '填上你的 QQ 号保存，就能看到头像和公开歌单。';
     return;
   }
   if (st) st.textContent = '正在读取歌单…';
