@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v137';
+const APP_VER = 'v138';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11165,12 +11165,21 @@ function qqRowSong(it) {
   };
 }
 const qqUrlCache = {};
-async function qqSongUrl(mid) {
+async function qqSongUrl(mid, t) {
   const k = String(mid || '');
   const c = qqUrlCache[k];
-  if (c && Date.now() - c.ts < 8 * 60 * 1000) return c;
-  const d = await qqReq('/songurl?mid=' + encodeURIComponent(k), 15000);
-  const out = { url: (d && d.url) || '', ts: Date.now() };
+  if (c && Date.now() - c.ts < 8 * 60 * 1000 && c.url) return c;
+  let url = '';
+  try { const d = await qqReq('/songurl?mid=' + encodeURIComponent(k), 15000); url = (d && d.url) || ''; } catch (e) { url = ''; }
+  /* 没有 Cookie 时官方接口拿不到播放地址，退一步用公开接口按歌名找一条能放的（试听音质） */
+  if (!url && t) {
+    try {
+      const rows = await qqSearchOpen(((t.title || '') + ' ' + (t.artist || '')).trim(), 8);
+      const hit = rows.find(function (x) { return String(x.mid) === k; }) || rows[0];
+      if (hit) url = await qqOpenUrl(hit.qid);
+    } catch (e) { url = ''; }
+  }
+  const out = { url: url, ts: Date.now() };
   qqUrlCache[k] = out;
   return out;
 }
@@ -11342,7 +11351,7 @@ function renderQqPage() {
   if (qrBox) qrBox.style.display = 'none';
   if (st) {
     st.innerHTML = !c.api ? '还没连上服务，先在下面「换成我自己的服务地址」里填一个。'
-      : (musicS().qqCookie ? '' : '填上 QQ 号保存，就能看到头像和公开歌单；想读私密歌单再贴 Cookie。');
+      : (musicS().qqCookie ? '' : '填上 QQ 号保存，就能看到头像和公开歌单；要真的能播放歌曲，必须再贴 Cookie（QQ 官方不给没登录的请求发播放地址）。');
   }
 }
 function openQqPage() {
@@ -11554,11 +11563,15 @@ async function muLoad(i, autoplay) {
   } else if (t.mid) {
     src = '';
     muPaint();
-    try { const got = await qqSongUrl(t.mid); if (token !== muLoadToken) return; src = got.url || ''; } catch (e) { src = ''; }
+    try { const got = await qqSongUrl(t.mid, t); if (token !== muLoadToken) return; src = got.url || ''; } catch (e) { src = ''; }
   }
   if (token !== muLoadToken) return;
   if (!src) {
-    toast((t.neid || t.mid) ? '这首现在拿不到播放地址（可能要会员或已下架）' : '这首播不了：链接失效或不允许外链播放', 2400);
+    if (t.mid && !musicS().qqCookie) {
+      toast('QQ 音乐要贴 Cookie 才能播放：去「QQ 音乐」页把 Cookie 填上再点这首', 3200);
+    } else {
+      toast((t.neid || t.mid) ? '这首现在拿不到播放地址（可能要会员或已下架）' : '这首播不了：链接失效或不允许外链播放', 2400);
+    }
     muPaint(); renderMusic(); return;
   }
   a.src = src;
@@ -11577,7 +11590,7 @@ async function muPlayTemp(t) {
   let src = '';
   let trial = false;
   try {
-    const got = t.neid ? await neSongUrl(t.neid) : (t.mid ? await qqSongUrl(t.mid) : { url: t.url || '' });
+    const got = t.neid ? await neSongUrl(t.neid) : (t.mid ? await qqSongUrl(t.mid, t) : { url: t.url || '' });
     if (token !== muLoadToken) return;
     src = got.url || ''; trial = !!got.trial;
   } catch (e) { src = ''; }
@@ -11600,7 +11613,7 @@ function muPrefetchNext() {
   for (let k = 1; k <= 2; k++) {
     const t = m.tracks[(m.cur + k) % m.tracks.length];
     if (!t) continue;
-    if (t.mid) { const q = qqUrlCache[String(t.mid)]; if (!(q && Date.now() - q.ts < 8 * 60 * 1000)) qqSongUrl(t.mid).catch(function () { }); continue; }
+    if (t.mid) { const q = qqUrlCache[String(t.mid)]; if (!(q && Date.now() - q.ts < 8 * 60 * 1000 && q.url)) qqSongUrl(t.mid, t).catch(function () { }); continue; }
     if (!t.neid) continue;
     const c = neUrlCache[String(t.neid)];
     if (c && Date.now() - c.ts < 9 * 60 * 1000) continue;
