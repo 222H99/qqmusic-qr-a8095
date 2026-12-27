@@ -1489,6 +1489,8 @@ body[data-ink-on] .xs{color:var(--ink-2,#8A9099) !important}
 .sv-opts{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
 .sv-opt{padding:7px 12px;border-radius:11px;background:rgba(0,0,0,.045);font-size:12.5px;color:#4a4a4a;border:.5px solid transparent}
 .sv-opt.on{background:rgba(0,0,0,.075);border-color:rgba(0,0,0,.26);color:#1a1a1a;font-weight:600}
+.sv-opt.on-ta{background:rgba(140,160,190,.16);border:1px dashed rgba(110,130,160,.55);color:#3f4a5a}
+.sv-opt.on-ta::after{content:"TA";margin-left:5px;font-size:9px;opacity:.7;vertical-align:1px}
 .sv-sub{margin-top:14px;width:100%;height:46px;border-radius:14px;background:var(--accent);color:#fff;font-size:15px;font-weight:600;border:0}
 [data-skin="night"] .sv-card{background:rgba(38,38,42,.9);border-color:rgba(255,255,255,.10)}
 [data-skin="night"] .sv-t{color:#F2F3F5}
@@ -3470,7 +3472,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v140';
+const APP_VER = 'v141';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3890,10 +3892,11 @@ function msgNode(m) {
     inner = '<div class="xcard plain" data-act="survey">' +
       '<div class="xh"><div class="xi svi">' + svg('survey', 'sm') + '</div><div style="min-width:0">' +
       '<div class="xt">' + esc(m.title || '小问卷') + '</div>' +
-      '<div class="xs" style="color:#8f8f8f">共 ' + qs.length + ' 题 · ' + svStateText(m) + '</div></div></div>' +
+      '<div class="xs" style="color:#8f8f8f">' + (m.receiptOf ? ('共 ' + qs.length + ' 题 · 他的答卷') : ('共 ' + qs.length + ' 题 · ' + svStateText(m))) + '</div></div></div>' +
       (qs[0] ? '<div class="sur-q">' + esc(qs[0].q) + '</div><div class="sur-o">' + esc((qs[0].opts || []).join(' / ')) + '</div>' : '') +
-      '<div class="xf">' + (svStateText(m) === '未答' ? '未答 · 点一下填写 ›'
-        : ((svMeAns(m) && svTaAns(m)) ? '两个人都答了 · 点开看 ›' : '点开填写 / 看答案 ›')) + '</div></div>';
+      '<div class="xf">' + (m.receiptOf ? '点开看他的答案 ›'
+        : (svStateText(m) === '未答' ? '未答 · 点一下填写 ›'
+        : ((svMeAns(m) && svTaAns(m)) ? '两个人都答了 · 点开看 ›' : '点开填写 / 看答案 ›'))) + '</div></div>';
   } else if (m.kind === 'call') {
     inner = '<div class="callrow">' + svg('phone', 'sm') + '<span class="cn">' +
       (m.missed ? (m.side === 'me' ? '对方未接听' : '未接听') : '通话时长 ' + fmtDur(m.dur || 0)) + '</span></div>';
@@ -4894,7 +4897,41 @@ function scheduleSurveyFill(m) {
     if (S.chatId === m.chatId) renderChatAll(true);
     const ov = document.getElementById('surveyOverlay');
     if (ov && ov.classList.contains('show')) { try { openSurvey(m); } catch (e) { } }
+    /* 答完再隔一下，把他的答卷当一条问卷发回来 */
+    setTimeout(function () { try { svSendReceipt(m); } catch (e) { } }, 900 + Math.random() * 900);
   }, delay);
+}
+/* 对方答完我发的问卷后，把他的答卷当一条问卷发回来（和以前一样有回执） */
+async function svSendReceipt(src) {
+  if (!src || !src.id || src.receiptSent) return;
+  const ans = svTaAns(src);
+  if (!ans) return;
+  const chat = S.chats.find(c => c.id === src.chatId) || currentChat();
+  if (!chat) return;
+  src.receiptSent = true;
+  await dbPut('messages', src);
+  const r = { id: uid(), ts: Date.now(), side: 'ta', kind: 'survey', chatId: chat.id,
+    title: src.title || '小问卷', qs: cloneJSON(src.qs || []), a_ta: cloneJSON(ans),
+    receiptOf: src.id, answered: true };
+  await dbPut('messages', r);
+  const mcEl = document.getElementById('miniChat');
+  const miniOpen = !!(mcEl && mcEl.classList.contains('show'));
+  const vc = document.getElementById('vChat');
+  const sameChat = S.chatId === chat.id;
+  const viewing = sameChat && vc && vc.classList.contains('show');
+  if (viewing || (miniOpen && sameChat)) {
+    S.messages.push(r);
+    if (viewing) appendMessageNode(r, true);
+  } else if (sameChat) {
+    /* 当前就是这条会话但页面被别的盖住，仍然放进内存，下次渲染能看到 */
+    S.messages.push(r);
+  }
+  chat.ts = r.ts; chat.lastText = previewText(r); chat.lastReply = '[问卷]';
+  if (!viewing && !(miniOpen && sameChat)) chat.unread = (chat.unread || 0) + 1;
+  await dbPut('chats', chat);
+  renderChatList(); renderTabbar();
+  if (miniOpen && sameChat) renderMiniChat();
+  if (!viewing && !(miniOpen && sameChat)) { try { notifyIncoming(chat, r); } catch (e) { } }
 }
 /* 对方发来的问卷：他自己也答一份，隔一会儿填上，你随时能补答 */
 function scheduleTaSelfFill(m) {
@@ -4955,7 +4992,7 @@ async function openRed(m) {
 async function svMigrateLegacy() {
   if (S.settings.svMerged) return;
   const legacy = S.messages.filter(function (m) {
-    return m && m.kind === 'survey' && m.side === 'ta' && m.answered && Array.isArray(m.answers) && !Array.isArray(m.a_ta);
+    return m && m.kind === 'survey' && m.side === 'ta' && !m.receiptOf && m.answered && Array.isArray(m.answers) && !Array.isArray(m.a_ta);
   });
   for (let k = 0; k < legacy.length; k++) {
     const m = legacy[k];
@@ -5003,9 +5040,11 @@ function openSurvey(m) {
   const taAns = svTaAns(m);
   const base = (myAns || []);
   const chosen = qs.map(function (_, i) { return Array.isArray(base[i]) ? base[i].slice() : []; });
-  const hint = myAns
-    ? (taAns ? '两边都答了 · 可以改自己的那份' : '你已答 · 对方还没答')
-    : (taAns ? '对方已答 · 你也可以答一份，答完两边并排看' : '还没人答 · 点一下选项就行');
+  const hint = m.receiptOf
+    ? '他答完了，把答案发回来给你'
+    : (myAns
+      ? (taAns ? '两边都答了 · 可以改自己的那份' : '你已答 · 对方还没答')
+      : (taAns ? '对方已答 · 你也可以答一份，答完两边并排看' : '还没人答 · 点一下选项就行'));
   const recap = (function () {
     const arr = [];
     const tn = (function () { try { return chatRemark(currentChat()) || S.settings.taName || '对方'; } catch (e) { return '对方'; } })();
@@ -5018,7 +5057,9 @@ function openSurvey(m) {
     '<div class="sv-s">共 ' + qs.length + ' 题 · ' + hint + '</div></div><button class="sv-x" id="svX">' + svg('close', 'xs') + '</button></div>' +
     qs.map((q, i) => '<div class="sv-block"><div class="sv-q">' + (i + 1) + '. ' + esc(q.q) +
       (q.multi ? '<span style="font-size:10.5px;color:#9a9a9a;font-weight:400;margin-left:6px">多选</span>' : '') + '</div><div class="sv-opts">' +
-      (q.opts || []).map((o, j) => '<button class="sv-opt' + (chosen[i].indexOf(j) >= 0 ? ' on' : '') + '" data-i="' + i + '" data-j="' + j + '" data-m="' + (q.multi ? 1 : 0) + '">' + esc(o) + '</button>').join('') +
+      (q.opts || []).map((o, j) => '<button class="sv-opt' + (chosen[i].indexOf(j) >= 0 ? ' on' : '') +
+        ((taAns && Array.isArray(taAns[i]) && taAns[i].indexOf(j) >= 0) ? ' on-ta' : '') +
+        '" data-i="' + i + '" data-j="' + j + '" data-m="' + (q.multi ? 1 : 0) + '">' + esc(o) + '</button>').join('') +
       '</div></div>').join('') +
     recap +
     '<button class="sv-sub" id="svOk">' + (myAns ? '改我的答案' : '提交我的答案') + '</button></div>';
