@@ -1,11 +1,22 @@
 /* cxxi PWA v54：页面走「网络优先 + 3 秒兜底缓存」，保证打开就是最新版 */
-const VER = 'v122';
+const VER = 'v123';
 const SHELL = ['./manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(VER).then(c => c.addAll(SHELL)).catch(() => {}));
+  e.waitUntil((async () => {
+    const c = await caches.open(VER);
+    await c.addAll(SHELL).catch(() => {});
+    /* 首页也预缓存：GitHub Pages 偶尔 503，装到主屏后能直接吃缓存 */
+    for (let i = 0; i < 4; i++) {
+      try {
+        const r = await fetch('./index.html', { cache: 'no-store' });
+        if (r && r.ok) { await c.put('./index.html', r.clone()); break; }
+      } catch (err) { }
+      await new Promise(r => setTimeout(r, 1200));
+    }
+  })());
 });
 
 self.addEventListener('activate', e => {
@@ -35,7 +46,7 @@ self.addEventListener('fetch', e => {
         if (r && r.ok) cache.put('./index.html', r.clone());
         return r;
       }).catch(() => null);
-      const timeout = new Promise(r => setTimeout(() => r(null), 3000));
+      const timeout = new Promise(r => setTimeout(() => r(null), 2200));
       const quick = await Promise.race([net, timeout]);
       if (quick) return quick;
       const cached = await cache.match('./index.html');
