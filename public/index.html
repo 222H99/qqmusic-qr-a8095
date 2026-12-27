@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v133';
+const APP_VER = 'v134';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4921,8 +4921,22 @@ async function openRed(m) {
   await dbPut('messages', m);
   renderChatAll(true);
 }
+/* 历史问卷里对方那份还没落库的，点开时补上，免得只看到自己一侧 */
+function svEnsureTaFill(m) {
+  if (!m || m.kind !== 'survey') return;
+  if (svTaAns(m)) return;
+  if (Date.now() - (m.ts || 0) < 5000) return;
+  m.a_ta = autoFillAnswers(m.qs);
+  if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
+  dbPut('messages', m).then(function () {
+    if (S.chatId === m.chatId) renderChatAll(true);
+    const ov = document.getElementById('surveyOverlay');
+    if (ov && ov.classList.contains('show')) { try { openSurvey(m); } catch (e) { } }
+  }).catch(function () { });
+}
 function openSurvey(m) {
   const qs = m.qs || [];
+  try { svEnsureTaFill(m); } catch (e) { }
   let ov = document.getElementById('surveyOverlay');
   if (!ov) { ov = document.createElement('div'); ov.id = 'surveyOverlay'; ov.className = 'sv-overlay'; document.body.appendChild(ov); }
   const myAns = svMeAns(m);
@@ -9332,8 +9346,8 @@ function letterCardPool(chatId) {
 function letterTextFrom(chatId, exclude, lo, hi) {
   let pool = letterCardPool(chatId).filter(function (t) { return t !== exclude; });
   if (!pool.length) return LIB_LETTER[Math.floor(Math.random() * LIB_LETTER.length)];
-  const minN = Math.max(1, Math.min(6, Math.round(lo || 1)));
-  const maxN = Math.max(minN, Math.min(6, Math.round(hi || minN)));
+  const minN = Math.max(1, Math.min(60, Math.round(lo || 1)));
+  const maxN = Math.max(minN, Math.min(60, Math.round(hi || minN)));
   let n = minN + Math.floor(Math.random() * (maxN - minN + 1));
   n = Math.min(n, pool.length);
   const picked = [];
