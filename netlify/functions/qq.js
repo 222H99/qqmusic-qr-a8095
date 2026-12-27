@@ -126,10 +126,11 @@ async function qrCheck(key) {
   const left = function () { return 8200 - (Date.now() - t0); };
   const keyOf = function () { return !!(jarGet(j, 'qm_keyst') || jarGet(j, 'p_skey') || jarGet(j, 'skey')); };
   /* cb 有时可重复兑换：网络抖动丢了就再试一次，但要卡住 10 秒函数上限 */
+  const UAD = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
   for (let attempt = 0; attempt < 2 && !fetched; attempt++) {
-    if (attempt && left() < 1500) break;
+    if (attempt && left() < 1200) break;
     try {
-      const r = await follow(cb, { jar: j, timeout: 1800, maxHops: 3 });
+      const r = await follow(cb, { jar: j, timeout: 1500, maxHops: 3, headers: { 'Referer': 'https://y.qq.com/', 'User-Agent': attempt ? UAD : UA } });
       finalUrl = r.url || '';
       fetched = true;
     } catch (e) { }
