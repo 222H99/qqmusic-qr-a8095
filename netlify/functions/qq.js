@@ -57,6 +57,7 @@ async function follow(url, opt) {
     const r = await request(cur, opt);
     const loc = r.headers.location;
     if (r.status >= 300 && r.status < 400 && loc) { cur = new URL(loc, cur).href; continue; }
+    r.url = cur;
     return r;
   }
   throw new Error('跳转过多');
@@ -106,18 +107,30 @@ async function qrCheck(key) {
   if (!m) return { code: '-1', msg: '解析失败：' + String(r.text).slice(0, 90).replace(/\s+/g, ' ') };
   const code = m[1], cb = m[2], msg = m[3], nick = m[4];
   if (code !== '0') return { code: code, msg: msg };
-  let ok = false;
+  // 只做最少的事：跟一次跳转拿 Cookie，然后想办法拿到 uin（10 秒函数上限，请求越少越稳）
+  let finalUrl = '', fetched = false;
   try {
-    await follow(cb, { jar: j });
-    await follow('https://y.qq.com/', { jar: j });
+    const r = await follow(cb, { jar: j, timeout: 6000 });
+    finalUrl = r.url || '';
+    fetched = true;
+  } catch (e) { }
+  let uin = uinOf(j);
+  if (!uin) {
+    const mm = String(finalUrl).match(/[?&]uin=o?(\d{5,})/);
+    if (mm) uin = mm[1];
+  }
+  if (!uin && fetched) {
     try {
-      await request('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=' + encodeURIComponent(JSON.stringify({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } })), { jar: j, headers: { 'Referer': 'https://y.qq.com/' } });
+      const t = await request('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=' + encodeURIComponent(JSON.stringify({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } })), { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 5000 });
+      const m3 = t.text.match(/"(?:uin|qq)"\s*:\s*"?(\d{5,})"?/);
+      if (m3) uin = m3[1];
     } catch (e) { }
-    ok = true;
-  } catch (e) { ok = false; }
-  const uin = uinOf(j);
-  if (ok && uin) { try { await apiPlaylists(j, uin); } catch (e) { } }
-  return { code: '0', msg: msg, nick: nick || (uin ? ('QQ ' + uin) : ''), uin: uin, cookie: ok && uin ? jarStr(j) : '', ok: !!(ok && uin) };
+  }
+  return {
+    code: '0', msg: msg, nick: nick || (uin ? ('QQ ' + uin) : ''), uin: uin,
+    cookie: uin ? jarStr(j) : '', ok: !!uin,
+    dbg: { fetched: fetched, cookies: j.size, uin: uin, url: String(finalUrl).slice(0, 80) }
+  };
 }
 
 /* ---------- 业务 ---------- */
