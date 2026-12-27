@@ -3472,7 +3472,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v141';
+const APP_VER = 'v142';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4435,6 +4435,17 @@ async function patTa(tpl) {
    7. 对方回复引擎（字卡 + 次数 + 快慢时长）
    ========================================================= */
 const FALLBACKS = ['嗯嗯', '在的', '刚在忙，现在看到啦', '好呀', '收到～'];
+/* 设置页改了时间，得同步写进当前会话：交卷/回复读的是会话上的值 */
+async function svSyncTimingToChat() {
+  const c = currentChat();
+  if (!c) return;
+  c.surveyFastSec = Number(S.settings.surveyFastSec) || 6;
+  c.surveySlowSec = Math.max(c.surveyFastSec + 1, Number(S.settings.surveySlowSec) || 15);
+  c.fastestSec = Number(S.settings.fastestSec) || 3;
+  c.slowestSec = Number(S.settings.slowestSec) || Math.round((Number(S.settings.slowestMin) || 2) * 60);
+  c.slowestMin = Math.max(0.1, Math.round((c.slowestSec / 60) * 100) / 100);
+  try { await dbPut('chats', c); } catch (e) { }
+}
 function randomDelayMs(chat) {
   let src = S.settings;
   if (chat && chat.type === 'group' && chat.members && chat.members.length) {
@@ -4886,8 +4897,8 @@ function autoFillAnswers(qs) {
 }
 function scheduleSurveyFill(m) {
   const c = S.chats.find(x => x.id === m.chatId) || currentChat();
-  const minS = Math.max(1, Number(c && c.surveyFastSec) || 6);
-  const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || 15);
+  const minS = Math.max(1, Number(c && c.surveyFastSec) || Number(S.settings.surveyFastSec) || 6);
+  const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || Number(S.settings.surveySlowSec) || 15);
   const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
   setTimeout(async () => {
     if (!m || svTaAns(m)) return;
@@ -4898,8 +4909,22 @@ function scheduleSurveyFill(m) {
     const ov = document.getElementById('surveyOverlay');
     if (ov && ov.classList.contains('show')) { try { openSurvey(m); } catch (e) { } }
     /* 答完再隔一下，把他的答卷当一条问卷发回来 */
-    setTimeout(function () { try { svSendReceipt(m); } catch (e) { } }, 900 + Math.random() * 900);
+    setTimeout(function () { try { svSendReceipt(m); } catch (e) { } }, 700 + Math.random() * 700);
   }, delay);
+}
+/* 老版本改「问卷交卷时间」只写了全局设置、没写进会话，导致时间不生效。
+   这里一次性把会话上的交卷时间校正成设置里的值，之后各会话还能单独改。 */
+async function svTimeFixOnce() {
+  if (S.settings.svTimeFixed) return;
+  const f = Number(S.settings.surveyFastSec) || 6;
+  const sl = Math.max(f + 1, Number(S.settings.surveySlowSec) || 15);
+  for (const c of S.chats) {
+    if (c.surveyFastSec === f && c.surveySlowSec === sl) continue;
+    c.surveyFastSec = f; c.surveySlowSec = sl;
+    try { await dbPut('chats', c); } catch (e) { }
+  }
+  S.settings.svTimeFixed = true;
+  await persistSettings();
 }
 /* 对方答完我发的问卷后，把他的答卷当一条问卷发回来（和以前一样有回执） */
 async function svSendReceipt(src) {
@@ -4936,8 +4961,8 @@ async function svSendReceipt(src) {
 /* 对方发来的问卷：他自己也答一份，隔一会儿填上，你随时能补答 */
 function scheduleTaSelfFill(m) {
   const c = S.chats.find(x => x.id === m.chatId) || currentChat();
-  const minS = Math.max(1, Number(c && c.surveyFastSec) || 6);
-  const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || 15);
+  const minS = Math.max(1, Number(c && c.surveyFastSec) || Number(S.settings.surveyFastSec) || 6);
+  const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || Number(S.settings.surveySlowSec) || 15);
   const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
   setTimeout(async () => {
     if (!m || svTaAns(m)) return;
@@ -7042,11 +7067,11 @@ function renderReplyPage() {
   if ($('#inSvFast')) $('#inSvFast').onchange = async e => {
     S.settings.surveyFastSec = clamp(parseFloat(e.target.value) || 6, 1, 3600);
     if (Number(S.settings.surveySlowSec) <= S.settings.surveyFastSec) S.settings.surveySlowSec = S.settings.surveyFastSec + 1;
-    await persistSettings(); renderReplyPage();
+    await persistSettings(); await svSyncTimingToChat(); renderReplyPage();
   };
   if ($('#inSvSlow')) $('#inSvSlow').onchange = async e => {
     S.settings.surveySlowSec = Math.max(Number(S.settings.surveyFastSec || 6) + 1, clamp(parseFloat(e.target.value) || 15, 1, 7200));
-    await persistSettings(); renderReplyPage();
+    await persistSettings(); await svSyncTimingToChat(); renderReplyPage();
   };
   if ($('#swNotify')) $('#swNotify').onclick = async () => {
     S.settings.notify = S.settings.notify === false;
@@ -12492,6 +12517,7 @@ async function init() {
     await loadSettings();
     await loadAll();
     try { await svMigrateLegacy(); } catch (e) { }
+    try { await svTimeFixOnce(); } catch (e) { }
     await preloadAssets();
     if (!S.settings.wxid) {
       S.settings.wxid = 'local-' + Math.random().toString(36).slice(2, 8).toUpperCase();
