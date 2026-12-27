@@ -53,7 +53,8 @@ function request(url, opt) {
 }
 async function follow(url, opt) {
   let cur = url, hops = 0;
-  while (hops++ < 8) {
+  const maxHops = (opt && opt.maxHops) || 8;
+  while (hops++ < maxHops) {
     const r = await request(cur, opt);
     const loc = r.headers.location;
     if (r.status >= 300 && r.status < 400 && loc) { cur = new URL(loc, cur).href; continue; }
@@ -121,22 +122,25 @@ async function qrCheck(key) {
   }
   // 只做最少的事：跟一次跳转拿 Cookie，然后想办法拿到 uin（10 秒函数上限，请求越少越稳）
   let finalUrl = '', fetched = false, hasKey = false;
-  const keyOf = function () { return !!(jarGet(j, 'qm_keyst') || jarGet(j, 'p_skey') || jarGet(j, 'skey') || jarGet(j, 'qm_keyst')); };
-  /* cb 是一次性签名，但网络抖动时重试往往还能成功，多试两次 */
+  const t0 = Date.now();
+  const left = function () { return 8200 - (Date.now() - t0); };
+  const keyOf = function () { return !!(jarGet(j, 'qm_keyst') || jarGet(j, 'p_skey') || jarGet(j, 'skey')); };
+  /* cb 有时可重复兑换：网络抖动丢了就再试一次，但要卡住 10 秒函数上限 */
   for (let attempt = 0; attempt < 2 && !fetched; attempt++) {
+    if (attempt && left() < 1500) break;
     try {
-      const r = await follow(cb, { jar: j, timeout: 2600 });
+      const r = await follow(cb, { jar: j, timeout: 1800, maxHops: 3 });
       finalUrl = r.url || '';
       fetched = true;
     } catch (e) { }
   }
-  /* 要是 Cookie 里没有登录凭证，再补一次 y.qq.com 主页，把 qm_keyst 之类刷出来 */
-  if (fetched && !keyOf()) {
+  /* Cookie 里没有登录凭证时，补抓一次主页和 userinfo，把 qm_keyst 刷出来 */
+  if (fetched && !keyOf() && left() > 1600) {
+    try { await request('https://y.qq.com/', { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 1500 }); } catch (e) { }
+  }
+  if (fetched && !keyOf() && left() > 1600) {
     try {
-      await request('https://y.qq.com/', { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 2600 });
-    } catch (e) { }
-    try {
-      await request('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=' + encodeURIComponent(JSON.stringify({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } })), { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 2600 });
+      await request('https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=' + encodeURIComponent(JSON.stringify({ comm: { ct: 24, cv: 0 }, req: { module: 'music.UserInfo.userInfoServer', method: 'GetLoginUserInfo', param: {} } })), { jar: j, headers: { 'Referer': 'https://y.qq.com/' }, timeout: 1500 });
     } catch (e) { }
   }
   hasKey = keyOf();
