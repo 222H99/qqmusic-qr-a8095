@@ -212,7 +212,7 @@ exports.handler = async function (event) {
   const j = q.cookieStr ? jarFromStr(q.cookieStr) : null;
 
   try {
-    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', now: Date.now() });
+    if (p === '/' || p === '/status') return out({ ok: true, name: 'cxxi-qqmusic', mode: 'stateless-netlify', ver: 'nf2', now: Date.now() });
     if (p === '/qr/new') { const r = await qrNew(); return out({ ok: true, key: r.key, img: r.img }); }
     if (p === '/qr/check') {
       if (!q.key) return out({ ok: false, error: '缺少 key' }, 400);
