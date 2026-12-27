@@ -3464,7 +3464,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v125';
+const APP_VER = 'v126';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11078,6 +11078,22 @@ async function qqProfile() {
   const d = await qqReq('/me', 30000);
   return { nickname: d.nick || ('QQ ' + (d.uin || '')), headpic: d.avatar || '', uin: d.uin || '' };
 }
+async function qqFetchMe() {
+  const m = musicS();
+  if (!m.qqCookie) return false;
+  let d = null;
+  try { d = await qqReq('/me', 12000); } catch (e) { return false; }
+  if (!d || !d.ok) return false;
+  let ch = false;
+  if (d.nick && d.nick !== m.qqNick) { m.qqNick = String(d.nick); ch = true; }
+  if (d.uin && String(d.uin) !== m.qqUin) { m.qqUin = String(d.uin); ch = true; }
+  if (d.avatar && d.avatar !== m.qqAvatar) { m.qqAvatar = String(d.avatar); ch = true; }
+  if (ch) {
+    musicSave();
+    try { renderMusic(); } catch (e) { }
+  }
+  return true;
+}
 async function qqMyLists() {
   const d = await qqReq('/playlists', 15000);
   return ((d && d.list) || []).filter(function (x) { return x && x.id; });
@@ -11164,6 +11180,7 @@ async function qqQrPoll() {
     toast('QQ 音乐已登录' + (d.nick ? ('：' + d.nick) : ''), 2200);
     renderMusic();
     qqLoadPage();
+    qqFetchMe();
     return;
   }
 }
@@ -11266,6 +11283,7 @@ async function qqLoadPage() {
   }
   if ($('#qqOut')) $('#qqOut').onclick = qqLogout;
   if (st) st.innerHTML = '';
+  qqFetchMe();
   let list = [];
   try { list = await qqMyLists(); }
   catch (e) {
