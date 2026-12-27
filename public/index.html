@@ -3454,7 +3454,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v134';
+const APP_VER = 'v135';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4921,11 +4921,42 @@ async function openRed(m) {
   await dbPut('messages', m);
   renderChatAll(true);
 }
+/* 旧版逻辑会在我发完问卷后再推一条「TA 的问卷」当答案回执，两条答案对不上。
+   启动时合并一次：把回执那条的答案并回原问卷的「对方答案」，然后删掉回执。 */
+async function svMigrateLegacy() {
+  if (S.settings.svMerged) return;
+  const legacy = S.messages.filter(function (m) {
+    return m && m.kind === 'survey' && m.side === 'ta' && m.answered && Array.isArray(m.answers) && !Array.isArray(m.a_ta);
+  });
+  for (let k = 0; k < legacy.length; k++) {
+    const m = legacy[k];
+    const twin = S.messages.find(function (x) {
+      return x && x.kind === 'survey' && x.side === 'me' && x.chatId === m.chatId &&
+        String(x.title || '') === String(m.title || '') &&
+        Math.abs((x.ts || 0) - (m.ts || 0)) < 5 * 60 * 1000;
+    });
+    try {
+      if (twin) {
+        if (!Array.isArray(twin.a_ta)) { twin.a_ta = m.answers; twin.answers = m.answers; twin.answered = true; await dbPut('messages', twin); }
+        await dbDel('messages', m.id);
+        S.messages = S.messages.filter(function (x) { return x !== m; });
+      } else {
+        m.a_me = m.answers;                 /* 对方主动发的问卷：这条 answers 其实是我答的 */
+        await dbPut('messages', m);
+      }
+    } catch (e) { console.warn('sv migrate', e); }
+  }
+  S.settings.svMerged = true;
+  try { await persistSettings(); } catch (e) { }
+  try { renderChatAll(true); } catch (e) { }
+}
 /* 历史问卷里对方那份还没落库的，点开时补上，免得只看到自己一侧 */
 function svEnsureTaFill(m) {
   if (!m || m.kind !== 'survey') return;
   if (svTaAns(m)) return;
   if (Date.now() - (m.ts || 0) < 5000) return;
+  if (m.__svFilling) return;
+  m.__svFilling = true;
   m.a_ta = autoFillAnswers(m.qs);
   if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
   dbPut('messages', m).then(function () {
@@ -4945,12 +4976,14 @@ function openSurvey(m) {
   const chosen = qs.map(function (_, i) { return Array.isArray(base[i]) ? base[i].slice() : []; });
   const hint = myAns
     ? (taAns ? '两边都答了 · 可以改自己的那份' : '你已答 · 对方还没答')
-    : (taAns ? '对方已答 · 你也来答一份' : '还没人答 · 点一下选项就行');
+    : (taAns ? '对方已答 · 你也可以答一份，答完两边并排看' : '还没人答 · 点一下选项就行');
   const recap = (function () {
     const arr = [];
-    if (myAns) arr.push('我：' + svAnsText(qs, myAns));
-    if (taAns) arr.push('对方：' + svAnsText(qs, taAns));
-    return arr.length ? '<div class="sv-ans" style="margin-top:10px;line-height:1.7;font-size:12px;color:#8f8f8f">' + arr.map(esc).join('<br>') + '</div>' : '';
+    const tn = (function () { try { return chatRemark(currentChat()) || S.settings.taName || '对方'; } catch (e) { return '对方'; } })();
+    if (myAns) arr.push('你：' + svAnsText(qs, myAns));
+    if (taAns) arr.push(tn + '：' + svAnsText(qs, taAns));
+    return arr.length ? '<div class="sv-ans" style="margin-top:10px;line-height:1.7;font-size:12px;color:#8f8f8f">' + arr.map(esc).join('<br>') +
+      '<div style="margin-top:4px;color:#aaa;font-size:11px">两个人各答一份，答案不同是正常的</div></div>' : '';
   })();
   ov.innerHTML = '<div class="sv-card"><div class="sv-head"><div><div class="sv-t">' + esc(m.title || '小问卷') + '</div>' +
     '<div class="sv-s">共 ' + qs.length + ' 题 · ' + hint + '</div></div><button class="sv-x" id="svX">' + svg('close', 'xs') + '</button></div>' +
@@ -12318,6 +12351,7 @@ async function init() {
     await openDB();
     await loadSettings();
     await loadAll();
+    try { await svMigrateLegacy(); } catch (e) { }
     await preloadAssets();
     if (!S.settings.wxid) {
       S.settings.wxid = 'local-' + Math.random().toString(36).slice(2, 8).toUpperCase();
