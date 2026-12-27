@@ -3470,7 +3470,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v139';
+const APP_VER = 'v140';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4190,6 +4190,7 @@ async function preloadAssets() {
 /* =========================================================
    6. 发送 / 引用 / 删除
    ========================================================= */
+const MU_EVENT_KINDS = ['red', 'survey', 'pat', 'call'];
 async function pushMessage(payload) {
   const m = Object.assign({ id: uid(), ts: Date.now(), side: 'me', kind: 'text', text: '' }, payload);
   m.chatId = S.chatId;
@@ -4197,7 +4198,8 @@ async function pushMessage(payload) {
   S.messages.push(m);
   appendMessageNode(m, true);
   await touchChat(m);
-  if (m.side === 'me' && S.settings.autoReply && m.kind !== 'call') scheduleReply();
+  /* 红包 / 问卷 / 拍一拍 / 电话 是动作，不算「发了一条」，不占回复条数 */
+  if (m.side === 'me' && S.settings.autoReply && MU_EVENT_KINDS.indexOf(m.kind) < 0) scheduleReply();
   return m;
 }
 /* 更新会话的最后一条预览 / 时间 */
@@ -4506,7 +4508,7 @@ async function deliverReply(chatId, depth) {
   if (pct('callRate') && !Call.on) {
     openCall({ dir: 'in' });
     /* 电话只是额外动作，这条回复不能被吞掉，1.6 秒后补回来 */
-    setTimeout(function () { try { deliverReply(chat.id); } catch (e) { } }, 1600);
+    setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1600);
     return;
   }
   if (depth === 0 && Math.random() * 100 < patRate) {
@@ -4516,13 +4518,15 @@ async function deliverReply(chatId, depth) {
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'pat', text: /^拍/.test(txt) ? (nm + ' ' + txt) : (nm + ' 拍了拍你，' + txt), chatId: chat.id };
     countsAsReply = false;         /* 拍一拍只是随手动作，不抵掉一条回复 */
     r.text = '[拍了拍]';
-  } else if (pct('redRate')) {
+  } else if (depth === 0 && pct('redRate')) {
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'red', chatId: chat.id, amount: RED_AMT[Math.floor(Math.random() * RED_AMT.length)], opened: false };
+    countsAsReply = false;         /* 红包是动作，不抵掉一条回复 */
     r.text = '[红包]';
-  } else if (pct('surveyRate') && (tplTa = randomTaTemplate())) {
+  } else if (depth === 0 && pct('surveyRate') && (tplTa = randomTaTemplate())) {
     const tpl = tplTa;
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'survey', chatId: chat.id, title: tpl.title, qs: cloneJSON(pickQuestions(tpl.qs, surveyPickOf(tpl))), answers: null, answered: false };
     try { scheduleTaSelfFill(m); } catch (e) { }
+    countsAsReply = false;         /* 问卷是动作，不抵掉一条回复 */
     r.text = '[问卷]';
   } else if (r.kind === 'card' && Math.random() * 100 < joinRate) {
     const c2 = currentChat();
@@ -4566,8 +4570,8 @@ async function deliverReply(chatId, depth) {
   if (countsAsReply) {
     S.replyDebt = Math.max(0, (Number(S.replyDebt) || 0) - 1);
     S.replyDone = (Number(S.replyDone) || 0) + 1;
-  } else {
-    /* 拍一拍不算回复：欠你的那条隔一会儿补回来 */
+  } else if (depth < 3) {
+    /* 红包 / 问卷 / 拍一拍都不算回复：欠你的那条隔一会儿补回来 */
     setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1500 + Math.random() * 1500);
   }
   const mcEl = document.getElementById('miniChat');
