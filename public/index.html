@@ -1747,6 +1747,22 @@ body[data-ink-on] .xs{color:var(--ink-2,#8A9099) !important}
 .mu-row:active{background:rgba(0,0,0,.05)}
 [data-skin="night"] .mu-row:active{background:rgba(255,255,255,.07)}
 .mu-idx{width:20px;flex:0 0 20px;text-align:center;font-size:11.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.mu-pick{width:18px;height:18px;flex:0 0 18px;border-radius:50%;border:1.4px solid rgba(0,0,0,.22);
+  display:flex;align-items:center;justify-content:center;transition:.16s}
+[data-skin="night"] .mu-pick{border-color:rgba(255,255,255,.32)}
+.mu-row.sel .mu-pick{background:var(--accent);border-color:var(--accent)}
+.mu-row.sel .mu-pick::after{content:"";width:8px;height:4.5px;border-left:1.8px solid #fff;border-bottom:1.8px solid #fff;
+  transform:rotate(-45deg) translateY(-1px)}
+.mu-row.sel{background:rgba(0,0,0,.035)}
+.mu-mgr{display:flex;align-items:center;gap:8px;padding:10px 14px;margin:6px 8px 12px;border-radius:14px;
+  background:rgba(255,255,255,.72);border:.5px solid rgba(0,0,0,.06)}
+[data-skin="night"] .mu-mgr{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.1)}
+.mu-mgr .mg-n{flex:1;font-size:12px;color:var(--sub);padding-left:2px}
+.mu-mgr button{border:0;background:rgba(0,0,0,.06);color:var(--text);font-family:inherit;font-size:12px;
+  font-weight:600;padding:7px 12px;border-radius:10px}
+.mu-mgr button.dang{background:rgba(224,74,74,.12);color:#D33B3B}
+[data-skin="night"] .mu-mgr button{background:rgba(255,255,255,.1)}
+[data-skin="night"] .mu-mgr button.dang{background:rgba(224,74,74,.22);color:#FF8F8F}
 .mu-cov{width:46px;height:46px;border-radius:9px;flex:0 0 46px;overflow:hidden;display:flex;align-items:center;justify-content:center;
   color:#fff;font-weight:600;font-size:15px;box-shadow:0 5px 12px rgba(0,0,0,.10)}
 .mu-cov img{width:100%;height:100%;object-fit:cover;display:block}
@@ -3454,7 +3470,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v138';
+const APP_VER = 'v139';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -11859,17 +11875,29 @@ function renderMusic() {
     listHtml = '<div class="mu-sec"><b>我的歌单</b><button class="mu-link" id="muImport">' + svg('plus', 'xs') + '导入链接</button></div>' +
       '<div class="mu-empty"><b>歌单还是空的</b>点「搜索」找歌，或右边「导入链接」贴 mp3 地址</div>';
   } else {
-    listHtml = '<div class="mu-sec"><b>我的歌单 · ' + n + ' 首</b><button class="mu-link" id="muImport">' + svg('plus', 'xs') + '导入链接</button></div><div class="mu-list">' +
+    const selMode = !!S.ui.muSel;
+    const selIds = selMode ? (S.ui.muSelIds || []) : [];
+    listHtml = '<div class="mu-sec"><b>我的歌单 · ' + n + ' 首</b>' +
+      (selMode ? '<span>已选 ' + selIds.length + ' 首</span>' : '<button class="mu-link" id="muManage">管理</button>') +
+      (selMode ? '' : '<button class="mu-link" id="muImport">' + svg('plus', 'xs') + '导入链接</button>') + '</div>' +
+      (selMode ? '<div class="mu-mgr"><button id="muSelAll">全选</button><button id="muSelNone">取消全选</button>' +
+        '<span class="mg-n"></span><button class="dang" id="muDelSel">删除</button><button class="dang" id="muClearAll">清空</button>' +
+        '<button id="muSelDone">完成</button></div>' : '') +
+      '<div class="mu-list">' +
       m.tracks.map(function (t, i) {
         const on = (i === m.cur) && m.cur >= 0;
-        return '<button class="mu-row' + (on ? ' on' : '') + '" data-mt="' + i + '">' +
-          '<div class="mu-idx">' + (on ? svg(muPlaying() ? 'pause' : 'play', 'xs') : (i + 1)) + '</div>' +
+        const sel = selIds.indexOf(i) >= 0;
+        const lead = selMode
+          ? '<div class="mu-pick"></div>'
+          : '<div class="mu-idx">' + (on ? svg(muPlaying() ? 'pause' : 'play', 'xs') : (i + 1)) + '</div>';
+        return '<button class="mu-row' + (on && !selMode ? ' on' : '') + (sel ? ' sel' : '') + '" data-mt="' + i + '">' +
+          lead +
           muCovHTML(t) +
           '<div class="mu-meta"><div class="mu-name">' + esc(t.title) + (t.neid ? '<span class="mu-tag">云</span>' : '') + '</div>' +
           '<div class="mu-art">' + esc(t.artist || '未知歌手') + (t.album ? ' · ' + esc(t.album) : '') + '</div></div>' +
           '<div class="mu-right">' + (t.dur ? muFmt(t.dur) : '') + '</div></button>';
       }).join('') + '</div>' +
-      '<div class="list-note">点一下播放 · 长按可以删除</div>';
+      '<div class="list-note">' + (selMode ? '点一行勾选 · 上面按钮删除' : '点一下播放 · 长按可以删除 · 右上「管理」可多选') + '</div>';
   }
   body.innerHTML = hero + listHtml + '<div id="muQqPlBox"></div><div id="muPlBox"></div>';
   if (neCookie()) setTimeout(function () { try { neFillMyLists(); } catch (e) { } }, 60); else neFillMyLists();
@@ -11888,13 +11916,28 @@ function renderMusic() {
   if ($('#qqLoad')) $('#qqLoad').onclick = qqReload;
   if ($('#qqGo')) $('#qqGo').onclick = qqShowRes;
   if ($('#muImport')) $('#muImport').onclick = openMusicImport;
+  if ($('#muManage')) $('#muManage').onclick = function () { S.ui.muSel = true; S.ui.muSelIds = []; renderMusic(); };
+  if ($('#muSelDone')) $('#muSelDone').onclick = function () { S.ui.muSel = false; S.ui.muSelIds = []; renderMusic(); };
+  if ($('#muSelAll')) $('#muSelAll').onclick = function () {
+    S.ui.muSelIds = musicS().tracks.map(function (_, i) { return i; }); renderMusic();
+  };
+  if ($('#muSelNone')) $('#muSelNone').onclick = function () { S.ui.muSelIds = []; renderMusic(); };
+  if ($('#muDelSel')) $('#muDelSel').onclick = function () { muDeletePicked(false); };
+  if ($('#muClearAll')) $('#muClearAll').onclick = function () { muDeletePicked(true); };
   $$('#musicBody [data-mt]').forEach(function (b) {
     b.onclick = function () {
       const i = +b.dataset.mt;
+      if (S.ui.muSel) {
+        const arr = S.ui.muSelIds || (S.ui.muSelIds = []);
+        const k = arr.indexOf(i);
+        if (k >= 0) arr.splice(k, 1); else arr.push(i);
+        renderMusic(); return;
+      }
       if (i === musicS().cur && musicS().cur >= 0) muPlayPause(); else muLoad(i, true);
     };
   });
   bindLongPress($('#musicBody'), '[data-mt]', async function (el) {
+    if (S.ui.muSel) return;
     const i = +el.dataset.mt; const t = musicS().tracks[i]; if (!t) return;
     const ok = await modalChoose({ title: '删除「' + t.title + '」？', desc: '只从歌单里移除，不影响原链接。', options: [{ label: '删除', value: true }] });
     if (ok !== true) return;
@@ -11906,7 +11949,35 @@ function renderMusic() {
   });
   try { qqFillMyLists(); } catch (e) { }
 }
-function openMusic() { renderMusic(); openPage('pageMusic'); renderMuMini(); }
+/* 批量删歌：按消息对象比对，删完还能对上正在播的那首 */
+async function muDeletePicked(clearAll) {
+  const m = musicS();
+  const total = m.tracks.length;
+  if (!total) return;
+  let ids = clearAll ? m.tracks.map(function (_, i) { return i; }) : (S.ui.muSelIds || []).slice();
+  if (!ids.length) return toast('先勾几首再删');
+  const n = ids.length;
+  const ok = await modalChoose({
+    title: clearAll ? ('清空歌单 ' + total + ' 首？') : ('删除这 ' + n + ' 首？'),
+    desc: '只从歌单里移除，不影响原链接和本地文件。',
+    options: [{ label: clearAll ? '全部清空' : '删除', value: true }]
+  });
+  if (ok !== true) return;
+  const curTrack = (m.cur >= 0) ? m.tracks[m.cur] : null;
+  ids.sort(function (a, b) { return b - a; }).forEach(function (i) { m.tracks.splice(i, 1); });
+  if (curTrack) {
+    const ni = m.tracks.indexOf(curTrack);
+    if (ni < 0) {
+      m.cur = -1;
+      try { const a = muAudioEl(); a.pause(); a.removeAttribute('src'); } catch (e) { }
+    } else m.cur = ni;
+  } else if (m.cur >= m.tracks.length) m.cur = m.tracks.length - 1;
+  S.ui.muSelIds = [];
+  if (!m.tracks.length) S.ui.muSel = false;
+  musicSave(); renderMusic(); muPaint(); renderMuMini();
+  toast(clearAll ? '歌单已清空' : ('已删除 ' + n + ' 首'));
+}
+function openMusic() { S.ui.muSel = false; S.ui.muSelIds = []; renderMusic(); openPage('pageMusic'); renderMuMini(); }
 function openMusicPlay() {
   const m = musicS();
   if (!muTrack() && m.tracks.length) muLoad(0, false);
