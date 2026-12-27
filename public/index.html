@@ -3464,7 +3464,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v123';
+const APP_VER = 'v125';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3781,7 +3781,14 @@ function applySkin() {
   /* 状态栏/电量栏跟随站点配色：iOS 夜间用 black-translucent（透明，透出顶栏自己的玻璃色）、白天用 default（白条黑字），
      不用 black——那是实心纯黑条，跟顶栏对不上（装到主屏后重开一次生效） */
   const sbm = document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]');
-  if (sbm) sbm.setAttribute('content', presetSafe === 'night' ? 'black-translucent' : 'default');
+  const _wantSb = presetSafe === 'night' ? 'black-translucent' : 'default';
+  if (sbm && sbm.getAttribute('content') !== _wantSb) {
+    sbm.setAttribute('content', _wantSb);
+    /* iOS 装到主屏后状态栏样式只在冷启动读一次，运行时切换不会立刻变，
+       提示一句，免得看到「白天界面 + 黑条」这种半新半旧的样子 */
+    if (window.__sbInited) { try { toast('状态栏样式已切换，回桌面把 cxxi 划掉重开一次才生效'); } catch (e) { } }
+  }
+  window.__sbInited = true;
   try { localStorage.setItem('wx_skin_v1', presetSafe === 'night' ? 'night' : 'day'); } catch (e) { }
   const tb = k.tabBg || {};
   /* 四个一级页面共用一个背景：优先用「页面背景」里的图，没设就用聊天背景图 */
@@ -11126,7 +11133,7 @@ async function qqQrPoll() {
   if (!qqQrKey) return qqQrStop();
   const tip = $('#qqQrTip');
   let d = null;
-  try { d = await qqReq('/qr/check?key=' + encodeURIComponent(qqQrKey), 9500); }
+  try { d = await qqReq('/qr/check?key=' + encodeURIComponent(qqQrKey), 11000); }
   catch (e) {
     if (tip) tip.innerHTML = '查询超时（服务可能在上限边缘）<br>还在继续试，也可以点「刷新二维码」';
     return;
@@ -11145,7 +11152,10 @@ async function qqQrPoll() {
     musicSave();
     if (!d.cookie) {
       const g = d.dbg || {};
-      if (tip) tip.innerHTML = '扫码成功，但没换到登录态<br><small>debug: fetched=' + esc(String(g.fetched)) + ' cookies=' + esc(String(g.cookies)) + ' uin=' + esc(String(g.uin || '-')) + '</small><br>点「刷新二维码」再试一次';
+      const line = 'debug: fetched=' + String(g.fetched) + ' cookies=' + String(g.cookies) + ' uin=' + String(g.uin || '-') + ' key=' + String(g.key);
+      if (tip) tip.innerHTML = '已确认账号' + (d.uin ? ('（' + esc(String(d.uin)) + '）') : '') + '，但没换到登录凭证<br><small>' + esc(line) + '</small><br><b>点「刷新二维码」重扫一次</b>';
+      const st = $('#qqStat');
+      if (st) st.innerHTML = '<small style="color:#b26a00">' + esc(line) + '</small>';
       return;
     }
     if (tip) tip.innerHTML = '<b>登录成功</b>' + (d.nick ? ('　' + esc(d.nick)) : '');
