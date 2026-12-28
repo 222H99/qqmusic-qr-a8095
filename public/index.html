@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v153';
+const APP_VER = 'v154';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4527,7 +4527,12 @@ async function deliverReply(chatId, depth) {
   const pct = k => Math.random() * 100 < (S.settings[k] == null ? 5 : Number(S.settings[k]));
   const RED_AMT = [5.2, 6.66, 8.88, 9.99, 13.14, 20, 52, 66.6, 88.88, 131.4, 200, 520];
   if (pct('callRate') && !Call.on) {
-    openCall({ dir: 'in', chatId: chat.id });
+    let _pid = null;
+    if (chat.type === 'group' && chat.members && chat.members.length) {
+      const _mem = chat.members[Math.floor(Math.random() * chat.members.length)];
+      _pid = _mem && _mem.chatId ? _mem.chatId : null;
+    }
+    openCall({ dir: 'in', chatId: chat.id, peerId: _pid });
     /* 电话只是额外动作，这条回复不能被吞掉，1.6 秒后补回来 */
     setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1600);
     return;
@@ -4614,7 +4619,7 @@ async function deliverReply(chatId, depth) {
   if (!viewing && !(miniOpen && sameChat)) notifyIncoming(chat, m);
 }
 /* ===== 通话 / 红包 / 问卷 ===== */
-const Call = { on: false, mini: false, dir: 'in', t0: 0, timer: null, dur: 0, connected: false, answerTimer: null, scale: 1, chatId: null, connectedAt: 0 };
+const Call = { on: false, mini: false, dir: 'in', t0: 0, timer: null, dur: 0, connected: false, answerTimer: null, scale: 1, chatId: null, connectedAt: 0, peerId: null };
 const CALL_KEY = 'wx_call_v1';
 /* 通话状态落一份：刷新页面 / 退出再进来，通话不断，计时接着走 */
 function callSave(force) {
@@ -4627,7 +4632,7 @@ function callSave(force) {
       return;
     }
     var _st = {
-      chatId: Call.chatId, dir: Call.dir, connected: Call.connected,
+      chatId: Call.chatId, peerId: Call.peerId || null, dir: Call.dir, connected: Call.connected,
       connectedAt: Call.connectedAt || Call.t0 || 0, mini: Call.mini, scale: Call.scale, ts: Date.now()
     };
     localStorage.setItem(CALL_KEY, JSON.stringify(_st));
@@ -4653,9 +4658,18 @@ function fmtDur(sec) {
 }
 function callTarget() {
   const list = S.chats || [];
+  const pc = Call.peerId ? list.find(x => x && x.id === Call.peerId) : null;
+  if (pc) {
+    /* 群聊里打过来的是具体某个人：名字头像都用他本人 */
+    let label = '';
+    try { label = chatRemark(pc) || pc.name; } catch (e) { label = pc.name; }
+    return { name: pc.name, avatar: pc.avatar || null, id: pc.id, chat: pc, label: label };
+  }
   const c = list.find(x => x && x.id === (Call.chatId || S.chatId)) || currentChat();
+  let label = '';
+  try { label = c ? (chatRemark(c) || c.name) : (S.settings.taName || 'TA'); } catch (e) { label = c ? c.name : 'TA'; }
   return { name: c ? c.name : (S.settings.taName || 'TA'), avatar: c ? c.avatar : (S.settings.taAvatar || null),
-           id: c ? c.id : null, chat: c || null };
+           id: c ? c.id : null, chat: c || null, label: label };
 }
 function setCallBtns(list) {
   const b = $('#callBtns'); if (!b) return;
@@ -4670,8 +4684,8 @@ function paintCall() {
     el.style.background = ASSET_URLS.get(t.avatar) ? 'transparent' : avaGrad(t.name);
     el.innerHTML = avatarInner(t.avatar, t.name);
   });
-  $('#callName').textContent = chatRemark(t);
-  $('#callNameMini').textContent = chatRemark(t);
+  $('#callName').textContent = t.label || t.name;
+  $('#callNameMini').textContent = t.label || t.name;
   const sub = $('#callSub');
   sub.classList.toggle('reject', !!Call.rejected);
   sub.textContent = Call.rejected ? '对方已拒接' : (Call.connected ? '通话中…' : (Call.dir === 'in' ? '邀请你语音通话…' : '正在呼叫…'));
@@ -4722,7 +4736,7 @@ function callAct(a) {
   if (a === 'answer') return callConnect();
   if (a === 'hangup') return callEnd(!Call.connected);
 }
-function openCall({ dir = 'in', restore = null, chatId = null } = {}) {
+function openCall({ dir = 'in', restore = null, chatId = null, peerId = null } = {}) {
   if (!restore && isLockedNow()) return;   /* 锁屏时不弹来电，别把密码页盖住 */
   /* 已经在通话里的，别的联系人这时候打进来不插队 */
   if (!restore && Call.on) return;
@@ -4731,6 +4745,13 @@ function openCall({ dir = 'in', restore = null, chatId = null } = {}) {
   if (!_cc) return;
   Call.on = true; Call.dir = dir; Call.connected = false; Call.dur = 0; Call.mini = false; Call.scale = 1; Call.rejected = false;
   Call.chatId = _cc.id; Call.connectedAt = 0;
+  /* 电话那头是谁：单聊就是对方，群聊就挑一个具体成员，头像名字都用这个人的 */
+  const _pid = peerId || (restore && restore.peerId) || null;
+  if (_pid && (S.chats || []).some(x => x && x.id === _pid)) Call.peerId = _pid;
+  else if (_cc.type === 'group' && _cc.members && _cc.members.length) {
+    const mem = _cc.members[Math.floor(Math.random() * _cc.members.length)];
+    Call.peerId = (mem && mem.chatId) || null;
+  } else Call.peerId = null;
   const card = $('#callCard');
   card.style.left = '50%'; card.style.top = '50%';
   $('#callOverlay').classList.add('show');
@@ -4787,7 +4808,7 @@ async function callRestore() {
   const c = (S.chats || []).find(function (x) { return x.id === st.chatId; });
   if (!c) { try { localStorage.removeItem(CALL_KEY); } catch (e) { } try { dbDel('kv', 'call_state'); } catch (e) { } return; }
   try { await switchChat(c.id); } catch (e) { }
-  openCall({ dir: st.dir === 'out' ? 'out' : 'in', restore: st, chatId: st.chatId });
+  openCall({ dir: st.dir === 'out' ? 'out' : 'in', restore: st, chatId: st.chatId, peerId: st.peerId });
   if (st.connected) toast('通话已恢复，接着计时');
 }
 function clampCall() {
