@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v159';
+const APP_VER = 'v160';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8644,7 +8644,7 @@ async function toggleRepost(p) {
   } else {
     p.rts.push('me');
     const a = postAuthor(p);
-    S.feed.posts.push({ id: uid(), side: 'me', rtOf: p.id, text: '转发了 @' + a.id + '：' + String(p.text || ''), img: p.img || null, ts: Date.now(), likes: [], comments: [] });
+    S.feed.posts.push({ id: uid(), side: 'me', rtOf: p.id, text: '转发了 @' + a.id + '：' + String(p.text || ''), img: p.img || null, ts: Date.now(), likes: [], comments: [], vis: p.vis || null });
     await saveFeed(); toast('已转发到你的主页');
   }
   renderDiscover();
@@ -8674,9 +8674,14 @@ function pickActorId(exclude) {
   return pool[Math.floor(Math.random() * pool.length)].id;
 }
 function chatWxid(c) { return c && (c.wxid || ('wxid_' + String(c.id || '').slice(-6))); }
+function canSeePost(p, cid) {
+  if (!p) return false;
+  if (!p.vis) return true;
+  return p.vis === cid;
+}
 function postsOfChat(cid) {
   const def = chatList()[0] && chatList()[0].id;
-  return (S.feed.posts || []).filter(p => p.side !== 'me' && (p.by || def) === cid);
+  return (S.feed.posts || []).filter(p => p.side !== 'me' && (p.by || def) === cid && canSeePost(p, cid));
 }
 /* 可见范围文案 */
 function postVisLabel() {
@@ -8705,7 +8710,7 @@ function feedPostCard(p) {
     '</div>' +
     '<div class="xp-tx">' + esc(p.text || '') + '</div>' +
     (p.img && ASSET_URLS.get(p.img) ? '<img class="xp-img" src="' + ASSET_URLS.get(p.img) + '" alt="">' : '') +
-    '<div class="xp-meta">' + hhmm(p.ts) + ' · ' + xDate(p.ts) + ' · ' + fmtViews(n.view) + ' 次查看' +
+    '<div class="xp-meta">' + hhmm(p.ts) + ' · ' + xDate(p.ts) + (n.view ? ' · ' + fmtViews(n.view) + ' 次查看' : '') +
       (postVisOf(p) ? ' · <span style="color:#8a8f98">' + esc(postVisOf(p)) + '</span>' : '') + '</div>' +
     '<div class="xp-bar">' +
       '<button data-x="cmt">' + svg('chat') + n.cmt + '</button>' +
@@ -8957,13 +8962,13 @@ function countCmtsAll(list) {
   return n;
 }
 function postNums(p) {
-  const likes = (p.likes || []).length;
+  /* 一律用真实数据：不造假点赞、假转发、假浏览 */
   return {
     cmt: countCmtsAll(p.comments),
-    rt: hashN(p.id + 'r', 0, 40) + (p.rts || []).length,
-    like: likes + hashN(p.id + 'l', 3, 900),
-    fav: hashN(p.id + 'f', 0, 20) + (p.favs || []).length,
-    view: hashN(p.id + 'v', 800, 96000)
+    rt: (p.rts || []).length,
+    like: (p.likes || []).length,
+    fav: (p.favs || []).length,
+    view: 0
   };
 }
 function xDate(ts) { const d = new Date(ts); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
@@ -9087,7 +9092,7 @@ function renderPostPage(pid) {
   '</div>' +
   '<div class="xp-tx">' + esc(p.text || '') + '</div>' +
   (p.img && ASSET_URLS.get(p.img) ? '<img class="xp-img" src="' + ASSET_URLS.get(p.img) + '" alt="">' : '') +
-  '<div class="xp-meta">' + hhmm(p.ts) + ' · ' + xDate(p.ts) + ' · ' + fmtViews(n.view) + ' 次查看' +
+  '<div class="xp-meta">' + hhmm(p.ts) + ' · ' + xDate(p.ts) + (n.view ? ' · ' + fmtViews(n.view) + ' 次查看' : '') +
     (postVisOf(p) ? ' · <span style="color:#8a8f98">' + esc(postVisOf(p)) + '</span>' : '') + '</div>' +
   '<div class="xp-bar">' +
     '<button data-x="cmt">' + svg('chat') + n.cmt + '</button>' +
@@ -9225,7 +9230,8 @@ async function sendPostComment() {
   if (cfg.cmtRate <= 0) return;
   const span = Math.max(1, cfg.cmtSlowSec - cfg.cmtFastSec);
   const wait = (cfg.cmtFastSec + Math.random() * span) * 1000;
-  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: (target && target.side !== 'me' && target.by) ? target.by : pickActorId(), at: Date.now() + Math.max(1000, wait) });
+  const _pv = (postById(pid) || {}).vis;   /* 仅某人可见的帖子，只让他回 */
+  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: _pv || ((target && target.side !== 'me' && target.by) ? target.by : pickActorId()), at: Date.now() + Math.max(1000, wait) });
   await saveFeed();
 }
 /* ---------- 别人的主页（联系人主页） ---------- */
@@ -9285,6 +9291,11 @@ function enqueueFeedItem(it) {
   S.feed.pending.push(Object.assign({ id: uid(), at: Date.now() }, it));
 }
 /* ---------- 动态消息：谁发帖 / 评论 / 转发 / 赞，都进这里 ---------- */
+/* 这次动作是谁做的，就用他的名字，别一律叫 TA */
+function taNameOf(cid) {
+  const c = cid ? (S.chats || []).find(x => x.id === cid) : null;
+  return (c && c.name) || S.settings.taName || 'TA';
+}
 function notifs() { S.feed.notifs = Array.isArray(S.feed.notifs) ? S.feed.notifs : []; return S.feed.notifs; }
 function notifUnread() { return notifs().filter(n => !n.read).length; }
 function pushNotif(o) {
@@ -9415,7 +9426,7 @@ async function flushFeedPending() {
       const newId = uid(), body = pool[Math.floor(Math.random() * pool.length)];
       S.feed.posts.push({ id: newId, side: 'ta', by: it.by || (chatList()[0] || {}).id, text: body, ts: Date.now(), likes: [] });
       pushNotif({ kind: 'post', pid: newId, text: body, chatId: it.by || (chatList()[0] || {}).id || null });
-      changed = true; msg = (S.settings.taName || 'TA') + ' 发了一条动态';
+      changed = true; msg = taNameOf(it.by) + ' 发了一条动态';
       continue;
     }
     const p = postById(it.pid);
@@ -9440,15 +9451,16 @@ async function flushFeedPending() {
       }
       pushCmtReply(p, tgtC ? it.re : null, taObj);
       pushNotif({ kind: it.type === 'taReply' ? 'reply' : 'cmt', pid: p.id, text: cText, chatId: taObj.by || null });
-      changed = true; msg = (S.settings.taName || 'TA') + (it.type === 'taReply' ? ' 回复了你的评论' : ' 评论了你的动态');
+      changed = true; msg = taNameOf(it.by) + (it.type === 'taReply' ? ' 回复了你的评论' : ' 评论了你的动态');
     } else if (it.type === 'taRt') {
       if ((S.feed.posts || []).some(x => x.side === 'ta' && x.rtOf === p.id)) continue;
       const a = postAuthor(p);
-      S.feed.posts.push({ id: uid(), side: 'ta', by: it.by || (chatList()[0] || {}).id, rtOf: p.id, text: '转发了 @' + a.id + '：' + String(p.text || ''), ts: Date.now(), likes: [] });
+      S.feed.posts.push({ id: uid(), side: 'ta', by: it.by || (chatList()[0] || {}).id, rtOf: p.id,
+        text: '转发了 @' + a.id + '：' + String(p.text || ''), ts: Date.now(), likes: [], vis: p.vis || null });
       p.rts = Array.isArray(p.rts) ? p.rts : [];
       if (p.rts.indexOf('ta') < 0) p.rts.push('ta');
       pushNotif({ kind: 'rt', pid: p.id, chatId: it.by || (chatList()[0] || {}).id || null });
-      changed = true; msg = (S.settings.taName || 'TA') + ' 转发了你的动态';
+      changed = true; msg = taNameOf(it.by) + ' 转发了你的动态';
     }
   }
   if (!changed) { await saveFeed(); return; }
@@ -9642,20 +9654,22 @@ async function publishPost() {
   if (!text.trim() && !img) return toast('写一句话或选张照片再发');
   ta.value = '';
   S.ui.postImg = null;
-  const post = { id: uid(), side: 'me', text: text, img: img, ts: Date.now(), likes: ['ta'], favs: [], rts: [], comments: [], vis: S.ui.postVis || null };
+  const post = { id: uid(), side: 'me', text: text, img: img, ts: Date.now(), likes: [], favs: [], rts: [], comments: [], vis: S.ui.postVis || null };
   S.ui.postVis = null;
   S.feed.posts.push(post);
-  pushNotif({ kind: 'like', pid: post.id, chatId: (currentChat() || {}).id || null });
+  /* 不发假的通知：真有人点赞/评论时才进消息铃铛 */
   const cfg = feedCfg();
   const nm = S.settings.taName || 'TA';
   const by = (currentChat() || {}).id;
   /* 到点才动：先按概率决定排不排，再算出该在什么时间发生 */
-  if (taTextPool().length) {
+  /* 设了「仅 X 可见」：只有 X 能评论/转发/回你，别的联系人完全不掺和 */
+  const actor = post.vis || pickActorId();
+  if (taTextPool(actor).length) {
     if (Math.random() * 100 < cfg.pubCmtRate) {
-      enqueueFeedItem({ type: 'taCmt', pid: post.id, by: pickActorId(), at: Date.now() + (3000 + Math.random() * 5000) });
+      enqueueFeedItem({ type: 'taCmt', pid: post.id, by: actor, at: Date.now() + (3000 + Math.random() * 5000) });
     }
     if (Math.random() * 100 < cfg.rtRate) {
-      enqueueFeedItem({ type: 'taRt', pid: post.id, by: pickActorId(), at: Date.now() + (6000 + Math.random() * 8000) });
+      enqueueFeedItem({ type: 'taRt', pid: post.id, by: actor, at: Date.now() + (6000 + Math.random() * 8000) });
     }
   }
   await saveFeed();
