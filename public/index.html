@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v148';
+const APP_VER = 'v150';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4439,14 +4439,19 @@ async function patTa(tpl) {
 const FALLBACKS = ['嗯嗯', '在的', '刚在忙，现在看到啦', '好呀', '收到～'];
 /* 设置页改了时间，得同步写进当前会话：交卷/回复读的是会话上的值 */
 async function svSyncTimingToChat() {
-  const c = currentChat();
-  if (!c) return;
-  c.surveyFastSec = Number(S.settings.surveyFastSec) || 6;
-  c.surveySlowSec = Math.max(c.surveyFastSec + 1, Number(S.settings.surveySlowSec) || 15);
-  c.fastestSec = Number(S.settings.fastestSec) || 3;
-  c.slowestSec = Number(S.settings.slowestSec) || Math.round((Number(S.settings.slowestMin) || 2) * 60);
-  c.slowestMin = Math.max(0.1, Math.round((c.slowestSec / 60) * 100) / 100);
-  try { await dbPut('chats', c); } catch (e) { }
+  const f = Number(S.settings.surveyFastSec) || 6;
+  const sl = Math.max(f + 1, Number(S.settings.surveySlowSec) || 15);
+  const list = (S.chats && S.chats.length) ? S.chats : (currentChat() ? [currentChat()] : []);
+  for (const c of list) {
+    c.surveyFastSec = f;
+    c.surveySlowSec = sl;
+    c.fastestSec = Number(S.settings.fastestSec) || 3;
+    c.slowestSec = Number(S.settings.slowestSec) || Math.round((Number(S.settings.slowestMin) || 2) * 60);
+    c.slowestMin = Math.max(0.1, Math.round((c.slowestSec / 60) * 100) / 100);
+    try { await dbPut('chats', c); } catch (e) { }
+  }
+  S.settings.svTimeFixed = true;
+  try { await persistSettings(); } catch (e) { }
 }
 function randomDelayMs(chat) {
   let src = S.settings;
@@ -4857,6 +4862,12 @@ function randomTaTemplate() {
 }
 function blankQ() { return { q: '', opts: ['', ''], multi: false }; }
 /* 问卷答案统一读法：a_me / a_ta 是新字段；旧的 myAnswers / answers+answered 按发送方还原 */
+/* 拿内存里真正在用的那条消息，避免改了副本、界面读的还是旧对象 */
+function svLiveMsg(m) {
+  if (!m || !m.id) return m;
+  const t = (S.messages || []).find(x => x && x.id === m.id);
+  return t || m;
+}
 function svMeAns(m) {
   if (!m) return null;
   if (Array.isArray(m.a_me)) return m.a_me;
@@ -4902,9 +4913,14 @@ function scheduleSurveyFill(m) {
   const minS = Math.max(1, Number(c && c.surveyFastSec) || Number(S.settings.surveyFastSec) || 6);
   const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || Number(S.settings.surveySlowSec) || 15);
   const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
+  m.replyAt = Date.now() + delay;              /* 到点前谁都不许先把答案填上 */
+  dbPut('messages', m).catch(function () { });
   setTimeout(async () => {
+    m = svLiveMsg(m);
     if (!m || svTaAns(m)) return;
-    m.a_ta = autoFillAnswers(m.qs);
+    /* 一份问卷只有一个答案：我已经答过，他的答案就照我这份来 */
+    const mine = svMeAns(m);
+    m.a_ta = mine ? cloneJSON(mine) : autoFillAnswers(m.qs);
     m.answers = m.a_ta; m.answered = true;         /* 旧字段同步 */
     await dbPut('messages', m);
     if (S.chatId === m.chatId) renderChatAll(true);
@@ -4930,6 +4946,7 @@ async function svTimeFixOnce() {
 }
 /* 对方答完我发的问卷后，把他的答卷当一条问卷发回来（和以前一样有回执） */
 async function svSendReceipt(src) {
+  src = svLiveMsg(src);
   if (!src || !src.id || src.receiptSent) return;
   const ans = svTaAns(src);
   if (!ans) return;
@@ -4967,8 +4984,10 @@ function scheduleTaSelfFill(m) {
   const maxS = Math.max(minS + 1, Number(c && c.surveySlowSec) || Number(S.settings.surveySlowSec) || 15);
   const delay = Math.round((minS + Math.random() * (maxS - minS)) * 1000);
   setTimeout(async () => {
+    m = svLiveMsg(m);
     if (!m || svTaAns(m)) return;
-    m.a_ta = autoFillAnswers(m.qs);
+    const mine = svMeAns(m);
+    m.a_ta = mine ? cloneJSON(mine) : autoFillAnswers(m.qs);
     await dbPut('messages', m);
     if (S.chatId === m.chatId) renderChatAll(true);
     const ov = document.getElementById('surveyOverlay');
@@ -5046,11 +5065,29 @@ async function svMigrateLegacy() {
 /* 历史问卷里对方那份还没落库的，点开时补上，免得只看到自己一侧 */
 function svEnsureTaFill(m) {
   if (!m || m.kind !== 'survey') return;
+  m = svLiveMsg(m);
   if (svTaAns(m)) return;
-  if (Date.now() - (m.ts || 0) < 5000) return;
+  /* 没到约定的答复时刻就什么都不做，避免一发出就冒出答案 */
+  if (!Number(m.replyAt)) {
+    const cc = S.chats.find(x => x.id === m.chatId) || currentChat();
+    const fS = Math.max(1, Number(cc && cc.surveyFastSec) || Number(S.settings.surveyFastSec) || 6);
+    const lS = Math.max(fS + 1, Number(cc && cc.surveySlowSec) || Number(S.settings.surveySlowSec) || 15);
+    m.replyAt = (m.ts || Date.now()) + Math.round((fS + Math.random() * (lS - fS)) * 1000);
+    dbPut('messages', m).catch(function () { });
+  }
+  const due = Number(m.replyAt);
+  if (Date.now() < due) {
+    /* 还等着，就别让页面上的计时白跳：到点自己补 */
+    if (!m.__svWait) {
+      m.__svWait = true;
+      setTimeout(function () { m.__svWait = false; try { svEnsureTaFill(m); } catch (e) { } }, Math.max(300, due - Date.now() + 120));
+    }
+    return;
+  }
   if (m.__svFilling) return;
   m.__svFilling = true;
-  m.a_ta = autoFillAnswers(m.qs);
+  const mine = svMeAns(m);
+  m.a_ta = mine ? cloneJSON(mine) : autoFillAnswers(m.qs);
   if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
   dbPut('messages', m).then(function () {
     if (S.chatId === m.chatId) renderChatAll(true);
@@ -5078,7 +5115,7 @@ function openSurvey(m) {
     if (myAns) arr.push('你：' + svAnsText(qs, myAns));
     if (taAns) arr.push(tn + '：' + svAnsText(qs, taAns));
     return arr.length ? '<div class="sv-ans" style="margin-top:10px;line-height:1.7;font-size:12px;color:#8f8f8f">' + arr.map(esc).join('<br>') +
-      '<div style="margin-top:4px;color:#aaa;font-size:11px">两个人各答一份，答案不同是正常的</div></div>' : '';
+      '<div style="margin-top:4px;color:#aaa;font-size:11px">同一份问卷，他答的就是你这份答案</div></div>' : '';
   })();
   ov.innerHTML = '<div class="sv-card"><div class="sv-head"><div><div class="sv-t">' + esc(m.title || '小问卷') + '</div>' +
     '<div class="sv-s">共 ' + qs.length + ' 题 · ' + hint + '</div></div><button class="sv-x" id="svX">' + svg('close', 'xs') + '</button></div>' +
@@ -5107,11 +5144,25 @@ function openSurvey(m) {
   $('#svOk', ov).onclick = async () => {
     if (chosen.some(a => !a.length)) return toast('还有题没选');
     const sorted = chosen.map(a => a.slice().sort((x, y) => x - y));
+    const hadTa = !!svTaAns(m);
     m.a_me = sorted;
     if (m.side === 'me') m.myAnswers = sorted;   /* 旧字段同步一份 */
+    /* 一份问卷只有一个答案：他已经答过的，跟着我这份一起改，别出现两个答案 */
+    if (hadTa) {
+      m.a_ta = cloneJSON(sorted);
+      if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
+    }
     await dbPut('messages', m);
+    if (hadTa) {
+      for (const r of S.messages) {
+        if (r && r.receiptOf === m.id) {
+          r.a_ta = cloneJSON(sorted);
+          await dbPut('messages', r);
+        }
+      }
+    }
     renderChatAll(true); close();
-    toast(taAns ? '答案改好了' : '你答完了，等对方来答');
+    toast(hadTa ? '答案改好了，他那边同步成这份' : '你答完了，等对方来答');
   };
 }
 
