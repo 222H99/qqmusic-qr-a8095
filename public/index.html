@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v156';
+const APP_VER = 'v157';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9727,7 +9727,7 @@ function letterName(side, l) {
   return (c && c.name) || S.settings.taName || 'TA';
 }
 function chatById(id) { return (S.chats || []).find(function (x) { return x.id === id; }) || null; }
-function letterToId() { return S.ui.letterTo || (currentChat() || {}).id || ((chatList()[0] || {}).id); }
+function letterToId() { return S.ui.letterTo || S.settings.letterTo || (currentChat() || {}).id || ((chatList()[0] || {}).id); }
 function letterAvaOf(side) {
   if (side === 'me') return S.settings.myAvatar || null;
   const c = currentChat() || chatList()[0] || {};
@@ -9752,14 +9752,16 @@ function letterPreview(l) {
 function renderLetters() {
   const body = $('#letterBody');
   if (!body) return;
-  const all = (S.feed.letters || []).slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
-  const unread = letterUnreadCount();
-  const ta = S.settings.taName || 'TA';
-  if ($('#ltSub')) $('#ltSub').textContent = all.length ? all.length + ' 封' + (unread ? ' · ' + unread + ' 未读' : '') : '写信 · 收信';
+  const peers0 = chatList();
+  const fallbackId = (peers0[0] || {}).id || null;
+  const mine = (S.feed.letters || []).filter(function (l) { return (l.chatId || fallbackId) === (S.ui.letterTo || S.settings.letterTo || (currentChat() || {}).id || fallbackId); });
+  const unread = mine.filter(function (l) { return letterUnread(l) && l.side === 'ta'; }).length;
+  if ($('#ltSub')) $('#ltSub').textContent = mine.length ? mine.length + ' 封' + (unread ? ' · ' + unread + ' 未读' : '') : '写信 · 收信';
   if ($('#ltCfg')) { $('#ltCfg').innerHTML = svg('more'); $('#ltCfg').onclick = function () { renderLetterCfg(); openPage('pageLetterCfg'); }; }
 
-  const peers = chatList();
+  const peers = peers0;
   const toId = letterToId();
+  const all = mine.slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
   let html = '<div class="mb-wrap"><div class="mb-peers">' + peers.map(function (c) {
     return '<button class="mb-peer" data-to="' + c.id + '">' +
       igAvaHTML(c.avatar || null, c.name || 'TA', 'mb-p-ava' + (c.id === toId ? ' ring' : '')) +
@@ -9815,7 +9817,13 @@ function renderLetters() {
   });
   try { bindSwipe($('#letterBody'), '.mb-card'); } catch (e) { }
   $$('#letterBody [data-to]').forEach(function (el) {
-    el.onclick = function () { S.ui.letterTo = el.dataset.to; renderLetterNew(); openPage('pageLetterNew'); };
+    el.onclick = function () {
+      /* 点头像就是切换收信人：下面只显示和这个人的往来信件 */
+      S.ui.letterTo = el.dataset.to;
+      S.settings.letterTo = el.dataset.to;
+      try { persistSettings(); } catch (e) { }
+      renderLetters();
+    };
   });
   if ($('#mbWrite')) $('#mbWrite').onclick = function () { S.ui.letterTo = letterToId(); renderLetterNew(); openPage('pageLetterNew'); };
   maybeLetter();
