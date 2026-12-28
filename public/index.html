@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v165';
+const APP_VER = 'v166';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4203,6 +4203,7 @@ async function switchChat(id) {
   applyChatBg();
   scheduleStatusRotate();
   try { hideDayCard(); if (chat.type !== 'group') ensureDayCard(); } catch (e) { }
+  try { clearQuote(); } catch (e) { }
 }
 async function loadRecentMessages(n) {
   const idx = store('messages').index('ts');
@@ -4510,9 +4511,9 @@ async function patTa(tpl) {
   const mine = myPatTemplates();
   const use = (tpl == null || tpl === '') ? mine[Math.floor(Math.random() * mine.length)] : tpl;
   await pushMessage({ side: 'me', kind: 'pat', text: patLineOf(use, taName) });
-  const pool = patPool();
+  const pool = _pm ? patPool(_pm.chatId) : patPool();
   const rate = (S.settings.patRate == null ? 5 : Number(S.settings.patRate));
-  if (Math.random() * 100 >= rate) return;
+  if (!pool.length || Math.random() * 100 >= rate) return;
   const txt = pool[Math.floor(Math.random() * pool.length)];
   setTimeout(async () => {
     const chat = S.chats.find(x => x.id === c.id);
@@ -6047,14 +6048,14 @@ async function addFaceCard(text) {
   const t = String(text || '').trim();
   if (!t) return;
   if (S.cards.some(c => norm(c.text) === norm(t))) return toast('这条已经存在了');
-  const c = { id: uid(), groupId: gid, chatId: S.chatId, text: t, ts: Date.now() };
+  const c = { id: uid(), groupId: gid, chatId: cardChatId(), text: t, ts: Date.now() };
   await dbPut('cards', c);
   S.cards.push(c); S.allCards.push(c);
   renderCardsPage(); renderCardPanel(); renderCardLib();
   toast('已加到「' + groupName(gid) + '」');
 }
 function cardChatId() {
-  if (S.ui.cardChatId && S.chats.some(function (c) { return c.id === S.ui.cardChatId; })) return S.ui.cardChatId;
+  /* 永远等于当前会话：字卡库切到谁就会切会话，绝不让「页面显示的是 A、写进去的是 B」 */
   return S.chatId || (S.chats[0] || {}).id || null;
 }
 function cardCountOf(cid) { return (S.allCards || []).filter(function (c) { return c.chatId === cid; }).length; }
@@ -6123,7 +6124,7 @@ async function addGroup() {
   if (!n) return toast('分组名不能为空');
   if (S.cardGroups.some(g => g.name === n && groupKind(g) === (S.ui.cardKind || 'chat'))) return toast('分组已存在');
   const kindNow = S.ui.cardKind || 'chat';
-  const g = { id: uid(), name: n, kind: kindNow, order: S.cardGroups.length + 1, chatId: S.chatId };
+  const g = { id: uid(), name: n, kind: kindNow, order: S.cardGroups.length + 1, chatId: cardChatId() };
   await dbPut('groups', g);
   S.cardGroups.push(g); S.allGroups.push(g);
   S.ui.cardGroup = g.id;
@@ -6143,10 +6144,10 @@ async function addCard() {
   const t = (text || '').trim();
   if (!t) return;
   if (S.cards.some(c => norm(c.text) === norm(t))) return toast('这条已经存在了');
-  const c = { id: uid(), groupId: gid, chatId: S.chatId, text: t, ts: Date.now() };
+  const c = { id: uid(), groupId: gid, chatId: cardChatId(), text: t, ts: Date.now() };
   await dbPut('cards', c);
   S.cards.push(c); S.allCards.push(c);
-  renderCardsPage(); renderCardPanel();
+  renderCardsPage(); renderCardPanel(); renderCardLib();
   toast('已添加');
 }
 /* 批量添加：一行一条；也支持「分组名 | 内容」直接分到不同组 */
@@ -7291,7 +7292,14 @@ function renderReplyPage() {
   };
   refresh();
 
-  $('#swAuto').onclick = async () => { S.settings.autoReply = !S.settings.autoReply; await persistSettings(); renderReplyPage(); };
+  $('#swAuto').onclick = async () => {
+    S.settings.autoReply = !S.settings.autoReply;
+    await persistSettings();
+    const c = currentChat();
+    if (c) { c.autoReply = S.settings.autoReply !== false; try { await dbPut('chats', c); } catch (e) { } }
+    renderReplyPage();
+    toast(S.settings.autoReply ? '自动回复已开启' : '自动回复已关闭');
+  };
   $('#rcMinus').onclick = async () => { S.settings.replyCount = clamp(S.settings.replyCount - 1, 1, 5); await persistSettings(); refresh(); };
   $('#rcPlus').onclick = async () => { S.settings.replyCount = clamp(S.settings.replyCount + 1, 1, 5); await persistSettings(); refresh(); };
   $('#inFast').onchange = async e => { S.settings.fastestSec = clamp(parseFloat(e.target.value) || 3, 1, 600); await persistSettings(); refresh(); };
@@ -8113,7 +8121,7 @@ function _renderChatList() {
       groupAvHTML(c) +
       '<div class="ci-main"><div class="ci-top"><div class="ci-name">' + esc(c.name || 'TA') + '</div>' +
       '<div class="ci-time">' + (c.ts ? listTime(c.ts) : '') + '</div></div>' +
-      '<div class="ci-msg">' + (c.mute ? '<span class="ci-mute">' + svg('close', 'xs') + '</span>' : '') + esc(stripCardTag(c.lastText) || '点这里开始聊天') + '</div></div>' +
+      '<div class="ci-msg">' + (c.mute ? '<span class="ci-mute">静音</span>' : '') + esc(stripCardTag(c.lastText) || '点这里开始聊天') + '</div></div>' +
       (n ? '<span class="ci-dot">' + (n > 99 ? '99+' : n) + '</span>' : '');
     btn.onclick = function () {
       if (wrap.classList.contains('open')) { wrap.classList.remove('open'); return; }
@@ -9227,11 +9235,12 @@ function renderPostPage(pid) {
     const nm = isMe ? (S.settings.myName || '我')
              : (who ? (who.nick || who.name || S.settings.taName || 'TA') : (S.settings.taName || 'TA'));
     const av = isMe ? S.settings.myAvatar : ((who && who.avatar) || postAuthor(p).av);
+    const hd = isMe ? (S.settings.wxid || '') : (who ? chatWxid(who) : taHandle(p));
     const cid = c.id || ('c' + (c.ts || 0));
     const toName = c.to && c.to.name ? c.to.name : (isRep ? (isMe ? (S.settings.taName || 'TA') : (S.settings.myName || '我')) : '');
     return '<div class="xp-c' + (isRep ? ' rep' : '') + '" data-cid="' + cid + '">' +
       igAvaHTML(av, nm, 'xp-cava', isMe ? '' : (c.by || '')) +
-      '<div class="xp-cbody"><div class="xp-cmeta"><b>' + esc(nm) + '</b><span>@' + esc(isMe ? (S.settings.wxid || '') : taHandle(p)) + ' · ' + listTime(c.ts) + '</span>' +
+      '<div class="xp-cbody"><div class="xp-cmeta"><b>' + esc(nm) + '</b><span>@' + esc(hd) + ' · ' + listTime(c.ts) + '</span>' +
       '</div>' +
       '<div class="xp-ctx">' + (toName ? '<span class="xp-cre">回复 @' + esc(toName) + '：</span>' : '') + esc(c.text || '') + '</div>' +
       '<div class="xp-cbar">' +
@@ -9349,7 +9358,7 @@ async function sendPostComment() {
   renderPostPage(S.ui.postId); renderFeed();
   const cfg = feedCfg();
   const pid = S.ui.postId;
-  if (!taTextPool().length) return;
+  if (!chatList().some(function (c) { return taTextPool(c.id).length; })) return;
   if (cfg.cmtRate <= 0) return;
   const span = Math.max(1, cfg.cmtSlowSec - cfg.cmtFastSec);
   const wait = (cfg.cmtFastSec + Math.random() * span) * 1000;
