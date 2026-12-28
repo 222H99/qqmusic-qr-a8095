@@ -3472,7 +3472,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v142';
+const APP_VER = 'v143';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -5606,6 +5606,8 @@ function bindLongPress(container, selector, cb) {
   let timer = null, target = null, sx = 0, sy = 0;
   const stop = () => { clearTimeout(timer); if (target) target.classList.remove('pressing'); target = null; };
   container.addEventListener('pointerdown', e => {
+    /* 手指落在按钮上就是点按钮，别当成整块长按（否则点「回复」会弹出删除确认） */
+    if (e.target.closest('button, .icon-btn, .xp-cbar, .xp-crep')) return;
     const el = e.target.closest(selector);
     if (!el) return;
     clearTimeout(timer);
@@ -8753,13 +8755,25 @@ function setCmtTarget(pid, cid) {
   const c = p ? findCmt(p.comments, cid) : null;
   S.ui.cmtTarget = cid ? { pid: pid, cid: cid } : null;
   const box = $('#xpInput'), inp = $('#xpText');
+  if (box) box.classList.add('show');
   if (inp) {
     inp.placeholder = c ? ('回复 ' + cmtNameOf(c.side) + '…') : '发布你的回复';
-    inp.focus();
+    try { inp.focus({ preventScroll: true }); } catch (e) { try { inp.focus(); } catch (e2) { } }
+    setTimeout(function () { try { if (document.activeElement !== inp) inp.focus({ preventScroll: true }); } catch (e) { } }, 60);
   }
-  if (box) box.classList.add('show');
 }
 $('#xpText') && ($('#xpText').placeholder = '发布你的回复');
+document.addEventListener('focusout', function (e) {
+  if (!e.target || e.target.id !== 'xpText') return;
+  setTimeout(function () {
+    const vv = window.visualViewport;
+    const kb = vv ? (window.innerHeight - vv.height - (vv.offsetTop || 0)) : 0;
+    if (kb < 60) {
+      const el = document.getElementById('xpInput');
+      if (el) { el.style.bottom = '0px'; el.style.paddingBottom = ''; }
+    }
+  }, 120);
+});
 function openPostPage(pid) {
   /* 聊天窗口开着时先收起来，否则帖子页会被聊天页盖住，看起来像「点通知跳进了聊天」 */
   const vc = document.getElementById('vChat');
@@ -8767,7 +8781,26 @@ function openPostPage(pid) {
   S.ui.postId = pid;
   renderPostPage(pid);
   openPage('pagePost');
+  bindPostKb();
   setTimeout(function () { const i = $('#xpInput'); if (i) i.classList.add('show'); }, 30);
+}
+/* iOS 键盘弹起时 fixed 的输入条不会自己抬起来，用 visualViewport 顶上去 */
+function bindPostKb() {
+  const vv = window.visualViewport;
+  if (!vv || vv.__xpBound) return;
+  vv.__xpBound = true;
+  const apply = function () {
+    const el = document.getElementById('xpInput');
+    if (!el) return;
+    const h = Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0));
+    const kb = h > 60 ? h : 0;
+    el.style.bottom = kb + 'px';
+    el.style.paddingBottom = kb ? '9px' : '';
+    if (kb) { try { const b = document.getElementById('postBody'); if (b) b.scrollTop = b.scrollTop + 1; } catch (e) { } }
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  window.addEventListener('orientationchange', function () { setTimeout(apply, 260); });
 }
 function renderPostPage(pid) {
   const body = $('#postBody');
