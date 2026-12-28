@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v168';
+const APP_VER = 'v169';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9225,7 +9225,7 @@ function renderPostPage(pid) {
     /* 谁写的就用谁的头像/昵称：先看评论里记的 by，没有才退回帖子作者 */
     const who = (!isMe && c.by) ? (S.chats || []).find(x => x.id === c.by) : null;
     const nm = isMe ? (S.settings.myName || '我')
-             : (who ? (who.nick || who.name || S.settings.taName || 'TA') : (S.settings.taName || 'TA'));
+             : (who ? (who.nick || who.name || S.settings.taName || 'TA') : (c.by && S.chats.length === 1 ? (S.chats[0].nick || S.chats[0].name || S.settings.taName || 'TA') : (S.settings.taName || 'TA')));
     const av = isMe ? S.settings.myAvatar : ((who && who.avatar) || postAuthor(p).av);
     const hd = isMe ? (S.settings.wxid || '') : (who ? chatWxid(who) : taHandle(p));
     const cid = c.id || ('c' + (c.ts || 0));
@@ -9316,7 +9316,7 @@ function renderPostPage(pid) {
   });
   bindLongPress($('#postBody'), '.xp-c', async function (el) {
     const cid = el.dataset.cid;
-    const ok = await modalChoose({ title: '删除这条评论？', desc: '删掉就回收不回来了', options: [{ label: '删除', value: true, primary: true }] });
+    const ok = await modalChoose({ title: '删除这条评论？', desc: '删掉就回收不回来了', options: [{ label: '删除', value: true, danger: true }] });
     if (ok !== true) return;
     const drop = function (list) {
       return (list || []).filter(function (c) { return String(c.id || ('c' + c.ts)) !== String(cid); }).map(function (c) {
