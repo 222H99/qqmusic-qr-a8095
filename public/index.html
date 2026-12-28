@@ -362,35 +362,37 @@ body.is-scroll .page-body,body.is-scroll .page-body *,body.is-scroll .msgs,body.
 #msgs.hasbg, .chatdetail .msgs.hasbg{background-color:transparent !important}
 .inputbar{
   flex:0 0 auto;background:var(--bar-bg);border-top:.5px solid var(--line);
-  padding:8px 10px calc(8px + var(--safe-b));
-  display:flex;align-items:flex-end;gap:8px;position:relative;z-index:7;
+  padding:6px 9px calc(6px + var(--safe-b));
+  display:flex;align-items:flex-end;gap:7px;position:relative;z-index:7;
 }
+/* 键盘弹起时安全区已经被键盘占掉，再留就是一条空缝（以前输入栏浮在键盘上方老高一截就是这个） */
+body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
 .input-wrap{
-  flex:1;min-height:38px;max-height:104px;overflow:hidden;
-  background:rgba(120,125,135,.15);border-radius:19px;padding:9px 15px;display:flex;align-items:center;
+  flex:1;min-height:34px;max-height:96px;overflow:hidden;
+  background:rgba(120,125,135,.15);border-radius:17px;padding:6px 13px;display:flex;align-items:center;
   border:.5px solid rgba(255,255,255,.6);
   -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
 }
 .bar-cam{
-  width:38px;height:38px;flex:0 0 38px;border-radius:50%;border:.5px solid rgba(255,255,255,.6);
+  width:34px;height:34px;flex:0 0 34px;border-radius:50%;border:.5px solid rgba(255,255,255,.6);
   background:rgba(120,125,135,.15);color:var(--text);display:flex;align-items:center;justify-content:center;
   -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
 }
-.bar-cam .ico{width:20px;height:20px}
+.bar-cam .ico{width:18px;height:18px}
 .bar-cam:active{transform:scale(.94)}
-.bar-ico{width:30px;height:38px;display:flex;align-items:center;justify-content:center;color:#8A9099;background:none;border:0;flex:0 0 auto}
-.bar-ico .ico{width:22px;height:22px}
+.bar-ico{width:28px;height:34px;display:flex;align-items:center;justify-content:center;color:#8A9099;background:none;border:0;flex:0 0 auto}
+.bar-ico .ico{width:20px;height:20px}
 [data-skin="night"] .input-wrap,[data-skin="night"] .bar-cam{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.08)}
 [data-skin="night"] .bar-ico{color:#9BA3AF}
 #input{
   width:100%;border:0;outline:none;background:transparent;resize:none;
-  font-size:16px;line-height:20px;max-height:90px;padding:0;color:var(--text);
+  font-size:16px;line-height:20px;max-height:84px;padding:0;color:var(--text);
   -webkit-appearance:none;
 }
 #input::placeholder{color:#b9b9b9}
 .send-btn{
-  height:38px;padding:0 16px;border-radius:19px;background:var(--accent);color:#fff;
-  font-size:14.5px;font-weight:600;display:none;flex:0 0 auto;
+  height:34px;padding:0 15px;border-radius:17px;background:var(--accent);color:#fff;
+  font-size:14px;font-weight:600;display:none;flex:0 0 auto;
   box-shadow:0 1px 2px rgba(0,0,0,.08);
 }
 .send-btn:active{transform:scale(.96)}
@@ -404,7 +406,7 @@ body.is-scroll .page-body,body.is-scroll .page-body *,body.is-scroll .msgs,body.
 .chatdetail .quote-bar{order:2}
 .chatdetail .inputbar{order:3}
 .chatdetail .panel{order:4}
-.chatdetail.pnl .inputbar{padding-bottom:8px;border-top:0}
+.chatdetail.pnl .inputbar{padding-bottom:6px;border-top:0}
 .chatdetail.pnl .panel.open{box-shadow:0 -1px 0 rgba(0,0,0,.04)}
 .panel.open{display:block;max-height:46vh;overflow-y:auto;padding:8px 10px 12px}
 .pane-head{display:flex;align-items:center;justify-content:space-between;padding:4px 2px 8px;font-size:13px;color:#555}
@@ -3472,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v143';
+const APP_VER = 'v144';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8763,6 +8765,21 @@ function setCmtTarget(pid, cid) {
   }
 }
 $('#xpText') && ($('#xpText').placeholder = '发布你的回复');
+/* 键盘弹起/收起：给 body 挂 kb-on，输入栏去掉多余的安全区留白 */
+function bindKbState() {
+  const vv = window.visualViewport;
+  if (!vv || vv.__kbBound) return;
+  vv.__kbBound = true;
+  const apply = function () {
+    const kb = Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0));
+    document.body.classList.toggle('kb-on', kb > 80);
+    document.documentElement.style.setProperty('--kb-h', (kb > 80 ? kb : 0) + 'px');
+  };
+  vv.addEventListener('resize', apply);
+  vv.addEventListener('scroll', apply);
+  window.addEventListener('orientationchange', function () { setTimeout(apply, 260); });
+  apply();
+}
 document.addEventListener('focusout', function (e) {
   if (!e.target || e.target.id !== 'xpText') return;
   setTimeout(function () {
@@ -12551,6 +12568,7 @@ async function init() {
     await loadAll();
     try { await svMigrateLegacy(); } catch (e) { }
     try { await svTimeFixOnce(); } catch (e) { }
+    try { bindKbState(); } catch (e) { }
     await preloadAssets();
     if (!S.settings.wxid) {
       S.settings.wxid = 'local-' + Math.random().toString(36).slice(2, 8).toUpperCase();
