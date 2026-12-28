@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v160';
+const APP_VER = 'v161';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8688,12 +8688,13 @@ function postVisLabel() {
   const v = S.ui.postVis;
   if (!v) return '公开';
   const c = (S.chats || []).find(function (x) { return x.id === v; });
-  return '仅 ' + ((c && (c.nick || c.name)) || 'TA');
+  return '仅 ' + ((c && (c.nick || c.name)) || '部分人');
 }
 function postVisOf(p) {
   if (!p || !p.vis) return '';
   const c = (S.chats || []).find(function (x) { return x.id === p.vis; });
-  return '仅 ' + ((c && (c.nick || c.name)) || 'TA') + ' 可见';
+  if (!c) return '仅部分人可见';
+  return '仅 ' + (c.nick || c.name || 'TA') + ' 可见';
 }
 function feedPostCard(p) {
   const a = postAuthor(p), n = postNums(p);
@@ -8862,11 +8863,24 @@ function renderFeed() {
   bindPostList($('#feedBody'), renderFeed);
   if ($('#fdPickImg')) $('#fdPickImg').onclick = function () { const f = $('#filePostImg'); if (f) f.click(); };
   if ($('#fdVis')) $('#fdVis').onclick = async function () {
-    const items = [{ label: '公开（都看得到）', value: '__all', icon: 'globe' }];
-    chatList().forEach(function (c) { items.push({ label: '仅 ' + (c.nick || c.name || 'TA') + ' 可见', value: c.id, icon: 'personAdd' }); });
-    const v = await actionSheet(items);
-    if (!v) return;
-    S.ui.postVis = (v === '__all') ? null : v;
+    /* 先选范围：公开 / 仅谁可见，再按真实联系人挑人 */
+    const list = chatList();
+    const v1 = await actionSheet([
+      { label: '公开（都看得见）', value: '__all', icon: 'globe' },
+      { label: '仅谁可见…', value: '__pick', icon: 'personAdd' }
+    ], '谁可以看到这条动态');
+    if (v1 === null || v1 === undefined) return;
+    if (v1 === '__all') { S.ui.postVis = null; renderFeed(); return; }
+    if (!list.length) return toast('还没有联系人，先去加一个');
+    if (list.length === 1) {
+      S.ui.postVis = list[0].id; renderFeed();
+      return toast('只给 ' + (list[0].nick || list[0].name || 'TA') + ' 看');
+    }
+    const v2 = await actionSheet(list.map(function (c) {
+      return { label: (c.nick || c.name || 'TA'), sub: '', value: c.id, icon: 'personAdd' };
+    }), '仅这个人可见');
+    if (v2 === null || v2 === undefined) return;
+    S.ui.postVis = v2;
     renderFeed();
   };
   if ($('#igAvaPlus')) $('#igAvaPlus').onclick = function () { S.ui.profileWho = 'me'; const f = $('#fileAvatar'); if (f) f.click(); };
