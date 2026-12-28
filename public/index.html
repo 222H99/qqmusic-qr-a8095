@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v167';
+const APP_VER = 'v168';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8207,20 +8207,10 @@ function groupAvHTML(c) {
 }
 /* ---------- 今日字卡小组件（双方微信名 / ID + 两张每日字卡） ---------- */
 const HEART_SVG = '<svg viewBox="0 0 24 24" style="width:46%;height:46%" fill="#BFD9F2"><path d="M12 21.3s-7.5-4.7-9.5-9.2A5.3 5.3 0 0112 5.2a5.3 5.3 0 019.5 6.9c-2 4.5-9.5 9.2-9.5 9.2z"/></svg>';
-function pickCardTextExcept(exclude) {
-  const ex = String(exclude || '').split('\u0001').filter(Boolean);
-  const pool = (S.allCards || []).slice();
-  if (!pool.length) return '';
-  let cand = pool.filter(c => !ex.some(t => norm(t) === norm(c.text)));
-  if (!cand.length) cand = pool;
-  return cand[Math.floor(Math.random() * cand.length)].text;
-}
+/* 曾经有个「从全库挑一张卡」的兜底，正是串用的来源，已删除：取卡一律必须带 chatId */
 function dayPool(chat) {
   if (!chat) return [];
-  if (chat.type === 'group' && chat.members && chat.members.length) {
-    const ids = chat.members.map(m => m.chatId);
-    return (S.allCards || []).filter(c => ids.indexOf(c.chatId) >= 0);
-  }
+  /* 只认这个会话自己的卡：群聊不把成员的字卡混成一池 */
   return (S.allCards || []).filter(c => c.chatId === chat.id);
 }
 function pickFromPool(pool, exclude) {
@@ -8707,7 +8697,9 @@ function feedCfg() {
   };
 }
 function taTextPool(cid) {
-  let arr = (S.allCards || []).filter(isReplyCard).filter(c => !cid || c.chatId === cid)
+  /* 必须指定是谁：没给 cid 就返回空，绝不拿全库的卡去凑（那正是「串用」的根源之一） */
+  if (!cid) return [];
+  let arr = (S.allCards || []).filter(isReplyCard).filter(c => c.chatId === cid)
     .map(c => String(c.text || '').trim()).filter(Boolean);
   /* 只用自己的：这个联系人没配字卡就不发，绝不借别人的 */
   const lim = feedCfg().cardLimit;
@@ -9699,19 +9691,23 @@ async function taChatTick() {
   const chats = (S.chats || []).filter(c => !c.mute);
   if (!chats.length) return;
   const custom = String((s.taAutoTexts || '')).split('\n').map(x => x.trim()).filter(Boolean);
-  const pool = custom.length ? custom : taTextPool();
-  const arr = pool || [];
-  /* 没有字卡就不主动发，不再用内置示例兜底 */
-  if (!arr.length) return;
-  const pick = function () { return arr[Math.floor(Math.random() * arr.length)]; };
+  /* 发给谁就从谁的字卡里挑：各用各的，绝不从别人的卡里抽 */
+  const pickFor = function (cid) {
+    const own2 = taTextPool(cid);
+    const arr = own2.length ? own2 : custom;
+    if (!arr || !arr.length) return '';
+    return arr[Math.floor(Math.random() * arr.length)];
+  };
   /* 到点定时发：发给最近有动静的那个会话 */
   const dueKey = taTimeDue(s);
   if (dueKey) {
     const t = chats.slice().sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
     s.taAutoLast = dueKey;
     await persistSettings();
+    const tx0 = pickFor(t.id);
+    if (!tx0) return;
     taChatBusy = true;
-    try { await taSayTo(t.id, pick()); } catch (e) { }
+    try { await taSayTo(t.id, tx0); } catch (e) { }
     finally { taChatBusy = false; }
     return;
   }
@@ -9730,9 +9726,11 @@ async function taChatTick() {
   const now = Date.now();
   const target = chats.slice().sort((a, b) => (a.ts || 0) - (b.ts || 0))[0];
   if (now - (target.ts || 0) < gapMs) return;
+  const tx1 = pickFor(target.id);
+  if (!tx1) return;
   taChatBusy = true;
   try {
-    await taSayTo(target.id, pick());
+    await taSayTo(target.id, tx1);
     s.taNextGapMin = 0;
     await persistSettings();
   }
@@ -9944,9 +9942,8 @@ function letterCardPool(chatId) {
   const pick = function (f) {
     return all.filter(f).map(function (c) { return String(c.text || '').replace(/\s+$/g, ''); }).filter(Boolean);
   };
-  let pool = pick(function (c) { return c.chatId === cid && (map[c.groupId] || 'chat') === 'chat'; });
-  if (!pool.length) pool = pick(function (c) { return (map[c.groupId] || 'chat') === 'chat'; });
-  return pool;
+  /* 只认这个人的卡：他没配就退回内置文案，一律不拿别人的卡来填 */
+  return pick(function (c) { return c.chatId === cid && (map[c.groupId] || 'chat') === 'chat'; });
 }
 function letterTextFrom(chatId, exclude, lo, hi) {
   let pool = letterCardPool(chatId).filter(function (t) { return t !== exclude; });
@@ -11394,7 +11391,11 @@ async function rotateTaStatus() {
   const chat = currentChat();
   if (!chat) return;
   let pool = [];
-  try { pool = cardsOfKind('status').map(c => String(c.text || '').trim()).filter(Boolean); } catch (e) { pool = []; }
+  try {
+    pool = (S.allCards || []).filter(c => c.chatId === chat.id)
+      .filter(c => { const g = (S.allGroups || []).find(x => x.id === c.groupId); return g && g.kind === 'status'; })
+      .map(c => String(c.text || '').trim()).filter(Boolean);
+  } catch (e) { pool = []; }
   if (!pool.length) return;
   let pick = pool[Math.floor(Math.random() * pool.length)];
   if (pick === chat.status && pool.length > 1) {
