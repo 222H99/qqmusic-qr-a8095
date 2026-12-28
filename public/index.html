@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v169';
+const APP_VER = 'v170';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4438,6 +4438,39 @@ async function claimOrphanCards() {
 }
 /* 字卡库里「还没分给谁」的那堆卡 */
 function orphanCards() { return (S.allCards || []).filter(function (c) { return !c.chatId; }); }
+/* 字卡体检：把所有 TA 说过的话跟每个人的卡逐条比对，抓「用了别人的卡」的现行 */
+async function cardAudit() {
+  const chats = S.chats || [];
+  const nameOf = function (id) { const c = chats.find(function (x) { return x.id === id; }); return c ? (c.name || 'TA') : '（没归谁）'; };
+  const owners = {};
+  (S.allCards || []).forEach(function (c) {
+    const t = norm(c.text || '');
+    if (!t || !c.chatId) return;
+    owners[t] = owners[t] || [];
+    if (owners[t].indexOf(c.chatId) < 0) owners[t].push(c.chatId);
+  });
+  let msgs = [];
+  try { msgs = await dbAll('messages'); } catch (e) { msgs = []; }
+  const taMsgs = msgs.filter(function (m) { return m.side === 'ta' && m.kind === 'text' && m.chatId && String(m.text || '').trim(); }).slice(-400);
+  const bad = [];
+  taMsgs.forEach(function (m) {
+    const raw = String(m.text || '').trim();
+    /* 拼卡出来的句子是几张卡接起来的，按每一小段比 */
+    const segs = raw.split(/[。！？!?～~…\n]+/).map(function (x) { return norm(x); }).filter(Boolean);
+    const mine = (S.allCards || []).filter(function (c) { return c.chatId === m.chatId; }).map(function (c) { return norm(c.text || ''); });
+    const hitOther = [];
+    segs.forEach(function (sg) {
+      if (mine.indexOf(sg) >= 0) return;
+      const os = owners[sg];
+      if (os && os.length && os.indexOf(m.chatId) < 0) hitOther.push({ text: sg, from: os });
+    });
+    if (hitOther.length) bad.push({ who: nameOf(m.chatId), text: raw, from: hitOther });
+  });
+  const per = chats.map(function (c) { return (c.name || 'TA') + ' ' + cardCountOf(c.id) + ' 张'; });
+  S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-20), orphan: orphanCards().length, total: taMsgs.length };
+  renderCardLib();
+  toast(bad.length ? ('抓到 ' + bad.length + ' 条用了别人的卡') : '最近 ' + taMsgs.length + ' 条 TA 的话都出自他自己的卡', 2600);
+}
 async function adoptOrphanCards() {
   const cid = cardChatId();
   if (!cid) return toast('先建一个联系人');
@@ -6076,6 +6109,7 @@ function renderCardLib() {
       esc(x.name || 'TA') + ' ' + cardCountOf(x.id) + '</button>';
   }).join('') + '</div>';
   const chatName = esc(c.name || 'TA');
+  const nameOf = function (id) { const x = (S.chats || []).find(function (y) { return y.id === id; }); return x ? (x.name || 'TA') : '（没归谁）'; };
   $('#libBody').innerHTML =
     chips +
     (orphanCards().length ? ('<div class="list-note" style="padding:8px 14px 0;color:#b26a00">有 ' + orphanCards().length + ' 张字卡还没分给谁，谁都不会用它们。' +
@@ -6094,6 +6128,14 @@ function renderCardLib() {
       '<button class="cell" id="libExp"><span class="lib-sq">' + svg('download') + '</span><span class="lbl">导出「' + chatName + '」的字卡<span class="sub">JSON 文件，换机可再导入</span></span><span class="r">' + svg('chev', 'xs') + '</span></button>' +
       '<button class="cell" id="libImp"><span class="lib-sq">' + svg('upload') + '</span><span class="lbl">导入字卡<span class="sub">整份题库导进来，进「' + chatName + '」的聊天字卡，重复自动跳过</span></span><span class="r">' + svg('chev', 'xs') + '</span></button>' +
     '</div>' +
+    '<div class="sec"><button class="cell" id="libAudit"><span class="lib-sq">' + svg('search') + '</span>' +
+      '<span class="lbl">字卡体检<span class="sub">把 TA 说过的话逐条对回他自己的卡，抓「用了别人的」</span></span><span class="r">' + svg('chev', 'xs') + '</span></button></div>' +
+    (S.ui.audit ? ('<div class="list-note" style="padding:6px 14px 0;color:' + (S.ui.audit.bad.length ? '#c0392b' : '#2b8a3e') + '">' +
+      '查了最近 ' + S.ui.audit.total + ' 条他的消息：' +
+      (S.ui.audit.bad.length ? ('有 ' + S.ui.audit.bad.length + ' 条用了别人的卡 →') : '全部都是他自己的卡 ✓') +
+      '<br>' + S.ui.audit.per.join(' · ') + (S.ui.audit.orphan ? (' · 没归谁 ' + S.ui.audit.orphan) : '') +
+      (S.ui.audit.bad.length ? ('<br>' + S.ui.audit.bad.map(function (b) { return esc(b.who) + ' 说了「' + esc(b.text) + '」← 这是 ' + b.from.map(function (o) { return (o.from || []).map(nameOf).filter(Boolean).join('/'); }).join('、') ; }).join('<br>')) : '') +
+      '</div>') : '') +
     '<div class="note">聊天字卡只用于聊天回复；拍一拍、状态各用各的。状态字卡是「他的状态」（对方资料里换），我自己的状态在「我 → 点状态」自己写。</div>';
   $$('#libBody [data-cid]').forEach(function (b) {
     b.onclick = async function () {
@@ -6106,6 +6148,7 @@ function renderCardLib() {
     b.onclick = () => { S.ui.cardKind = b.dataset.k; S.ui.cardGroup = 'all'; S.ui.cardPick = false; S.ui.cardSel = []; renderCardsPage(); openPage('pageCards'); };
   });
   if ($('#libAdopt')) $('#libAdopt').onclick = function () { adoptOrphanCards(); };
+  if ($('#libAudit')) $('#libAudit').onclick = function () { cardAudit(); };
   $('#libExp').onclick = exportCardsJSON;
   $('#libImp').onclick = () => {
     S.ui.cardKind = 'chat';
