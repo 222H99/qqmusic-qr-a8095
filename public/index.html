@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v158';
+const APP_VER = 'v159';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3696,7 +3696,7 @@ const S = {
   chatId: null,         // 当前会话
   allCards: [], allGroups: [],
   messages: [],        // 已加载的消息（按时间正序）
-  cards: [], cardGroups: [], stickers: [], surveys: [], taSurveys: [], feed: { posts: [], letters: [], favs: [] },
+  cards: [], cardGroups: [], stickers: [], stickerGroups: [], surveys: [], taSurveys: [], feed: { posts: [], letters: [], favs: [] },
   quote: null,
   typing: 0,
   ui: { cardGroup: 'all', profileWho: 'ta', panel: null, tab: 'chat' },
@@ -4118,6 +4118,7 @@ async function loadAll() {
   S.allCards = cards.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   S.allGroups = groups.sort((a, b) => (a.order || 0) - (b.order || 0));
   S.stickers = stickers.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  try { const sg = await kvGet('stickerGroups'); S.stickerGroups = Array.isArray(sg) ? sg : []; } catch (e) { S.stickerGroups = []; }
   /* 老版本表情包没分会话：先都归到第一个会话，之后按人分开 */
   const firstChat = (S.chats[0] || {}).id || S.chatId;
   for (const st of S.stickers) {
@@ -6352,8 +6353,9 @@ async function importStickerFiles(files) {
       if (impOwner === 'me' && S.stickers.some(x => (x.owner || 'me') === 'me' && x.fp === fp)) { dupN++; continue; }
       const assetId = await saveAsset(blob);
       const impCid = (S.ui.panel === 'emoji' && S.chatId) ? S.chatId : (S.ui.stickerChatId || S.chatId);
+      const sgSel = (S.ui.stickerSgid && S.ui.stickerSgid !== 'all') ? S.ui.stickerSgid : null;
       const st = { id: uid(), assetId, fp: fp, ts: Date.now() + ok, owner: impOwner,
-                   chatId: impOwner === 'me' ? null : impCid, anim: !!isAnim };
+                   chatId: impOwner === 'me' ? null : impCid, anim: !!isAnim, sgid: sgSel };
       await dbPut('stickers', st);
       S.stickers.push(st);
       if (isAnim) anim++;
@@ -6532,6 +6534,73 @@ function stickersOf(owner, chatId) {
 /* 三组各用各的：我的 / TA 的 / 共同的。
    我发的时候只能从「我的 + 共同」里挑，TA 自动发只能用「TA 的 + 共同」——三组互不串用。 */
 function stickerOwnerOf(v) { return v === 'ta' ? 'ta' : (v === 'both' ? 'both' : 'me'); }
+/* 表情分组：按「谁的 + 哪个会话」归属，各用各的；我的表情分组全局一份 */
+function stickerGroupsOf(owner, chatId) {
+  const o = owner || 'me';
+  const cid = chatId || stickerChatId();
+  return (S.stickerGroups || []).filter(function (g) {
+    if ((g.owner || 'me') !== o) return false;
+    if (o === 'me') return true;
+    return !g.chatId || g.chatId === cid;
+  }).sort(function (a, b) { return (a.order || 0) - (b.order || 0); });
+}
+async function saveStickerGroups() { try { await kvSet('stickerGroups', S.stickerGroups || []); } catch (e) { } }
+async function addStickerGroup() {
+  const owner = stickerOwnerOf(S.ui.stickerOwner);
+  const n = await modalPrompt({ title: '新建表情分组', desc: '表情可以归到这个组里，网格里按组看', placeholder: '例如：可爱 / 生气 / 晚安' });
+  if (n === null) return;
+  const t = String(n || '').trim(); if (!t) return;
+  S.stickerGroups = S.stickerGroups || [];
+  if (S.stickerGroups.some(function (g) { return g.name === t.slice(0, 12) && (g.owner || 'me') === owner; })) return toast('已经有这个分组了');
+  const g = { id: uid(), name: t.slice(0, 12), owner: owner, chatId: owner === 'me' ? null : (stickerChatId() || null), order: S.stickerGroups.length + 1 };
+  S.stickerGroups.push(g);
+  await saveStickerGroups();
+  S.ui.stickerSgid = g.id;
+  renderStickersPage();
+  toast('已新建「' + g.name + '」');
+}
+async function manageStickerGroup(id) {
+  const g = (S.stickerGroups || []).find(function (x) { return x.id === id; });
+  if (!g) return;
+  const act = await actionSheet([
+    { label: '重命名分组', value: 'rename', icon: 'card' },
+    { label: '删除这个分组', value: 'del', icon: 'trash', danger: true }
+  ], g.name);
+  if (act === 'rename') {
+    const nv = await modalPrompt({ title: '重命名分组', value: g.name, placeholder: '新名字' });
+    const t = String(nv || '').trim(); if (!t) return;
+    g.name = t.slice(0, 12);
+    await saveStickerGroups(); renderStickersPage(); toast('已改名');
+  } else if (act === 'del') {
+    const ok = await modalChoose({ title: '删除「' + g.name + '」？', desc: '组里的表情不会删，只是回到「全部」。', options: [{ label: '删除', value: true }] });
+    if (!ok) return;
+    for (const st of (S.stickers || [])) if (st.sgid === g.id) { st.sgid = null; try { await dbPut('stickers', st); } catch (e) { } }
+    S.stickerGroups = (S.stickerGroups || []).filter(function (x) { return x.id !== g.id; });
+    if (S.ui.stickerSgid === g.id) S.ui.stickerSgid = 'all';
+    await saveStickerGroups(); renderStickersPage(); toast('已删除分组');
+  }
+}
+/* 长按一个表情：删除 / 移到某个分组 */
+async function stickerActions(id) {
+  const st = (S.stickers || []).find(function (x) { return x.id === id; });
+  if (!st) return;
+  const owner = st.owner || 'me';
+  const gs = stickerGroupsOf(owner, st.chatId || stickerChatId());
+  const items = [{ label: '删除这个表情', value: 'del', icon: 'trash', danger: true }];
+  if (gs.length) items.unshift({ label: '移动 / 移出分组', value: 'move', icon: 'card' });
+  const act = await actionSheet(items);
+  if (act === 'del') { await deleteSticker(id); return; }
+  if (act === 'move') {
+    const opts = [{ label: '移出分组（回全部）', value: 'none' }].concat(gs.map(function (g) { return { label: g.name, value: g.id }; }));
+    const v = await actionSheet(opts);
+    if (v === null || v === undefined) return;
+    st.sgid = v === 'none' ? null : v;
+    await dbPut('stickers', st);
+    renderStickersPage();
+    const g = (S.stickerGroups || []).find(function (x) { return x.id === st.sgid; });
+    toast(g ? ('已移到「' + g.name + '」') : '已移出分组');
+  }
+}
 function stickersForMe(chatId) { const c = chatId || S.chatId || stickerChatId(); return stickersOf('me', c).concat(stickersOf('both', c)); }
 function stickersForTa(chatId) { const c = chatId || S.chatId || stickerChatId(); return stickersOf('ta', c).concat(stickersOf('both', c)); }
 function stickerChatId() { return S.ui.stickerChatId || S.chatId; }
@@ -6540,21 +6609,39 @@ function renderStickersPage() {
   if (!S.ui.stickerChatId || !S.chats.some(c => c.id === S.ui.stickerChatId)) S.ui.stickerChatId = S.chatId || (S.chats[0] || {}).id;
   const cid = stickerChatId();
   const cur = S.chats.find(c => c.id === cid);
-  const list = stickersOf(owner, cid);
+  const all = stickersOf(owner, cid);
+  const groups = stickerGroupsOf(owner, cid);
+  let sgid = S.ui.stickerSgid || 'all';
+  if (sgid !== 'all' && !groups.some(g2 => g2.id === sgid)) sgid = 'all';
+  S.ui.stickerSgid = sgid;
+  const list = sgid === 'all' ? all : all.filter(s => (s.sgid || null) === sgid);
   const oName = owner === 'ta' ? 'TA 的表情' : (owner === 'both' ? '共同的表情' : '我的表情');
-  $('#stSub').textContent = (cur ? cur.name + ' · ' : '') + oName + ' · ' + list.length + ' 张';
+  const gName = sgid === 'all' ? '' : ((groups.find(g3 => g3.id === sgid) || {}).name || '');
+  $('#stSub').textContent = (cur ? cur.name + ' · ' : '') + oName + (gName ? ' / ' + gName : '') + ' · ' + list.length + ' 张';
   const tabs = $('#stTabs');
   if (tabs) {
     tabs.innerHTML =
       '<div class="chips" id="stChats" style="margin-bottom:8px">' + S.chats.map(c =>
         '<button class="chip' + (c.id === cid ? ' on' : '') + '" data-sc="' + c.id + '">' + esc(c.name || 'TA') + '</button>').join('') + '</div>' +
-      '<div class="chips">' + [['me', '我的'], ['ta', 'TA 的'], ['both', '共同的']].map(([id, nm]) =>
-        '<button class="chip' + (owner === id ? ' on' : '') + '" data-so="' + id + '">' + nm + ' · ' + stickersOf(id, cid).length + '</button>').join('') + '</div>';
-    tabs.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { S.ui.stickerChatId = b.dataset.sc; renderStickersPage(); });
-    tabs.querySelectorAll('[data-so]').forEach(b => b.onclick = () => { S.ui.stickerOwner = b.dataset.so; renderStickersPage(); });
+      '<div class="chips" style="margin-bottom:8px">' + [['me', '我的'], ['ta', 'TA 的'], ['both', '共同的']].map(([id, nm]) =>
+        '<button class="chip' + (owner === id ? ' on' : '') + '" data-so="' + id + '">' + nm + ' · ' + stickersOf(id, cid).length + '</button>').join('') + '</div>' +
+      '<div class="chips" id="stGroups">' +
+        '<button class="chip' + (sgid === 'all' ? ' on' : '') + '" data-sg="all">全部 ' + all.length + '</button>' +
+        groups.map(gp => '<span class="grp-wrap"><button class="chip grp' + (sgid === gp.id ? ' on' : '') + '" data-sg="' + gp.id + '">' +
+          esc(gp.name) + ' ' + all.filter(s => s.sgid === gp.id).length + '</button>' +
+          '<button class="grp-more" data-sgmore="' + gp.id + '">⋯</button></span>').join('') +
+        '<button class="chip add" data-sgadd="1">＋ 分组</button>' +
+      '</div>';
+    tabs.querySelectorAll('[data-sc]').forEach(b => b.onclick = () => { S.ui.stickerChatId = b.dataset.sc; S.ui.stickerSgid = 'all'; renderStickersPage(); });
+    tabs.querySelectorAll('[data-so]').forEach(b => b.onclick = () => { S.ui.stickerOwner = b.dataset.so; S.ui.stickerSgid = 'all'; renderStickersPage(); });
+    tabs.querySelectorAll('[data-sg]').forEach(b => b.onclick = () => { S.ui.stickerSgid = b.dataset.sg; renderStickersPage(); });
+    tabs.querySelectorAll('[data-sgmore]').forEach(b => b.onclick = (e) => { e.stopPropagation(); manageStickerGroup(b.dataset.sgmore); });
+    const addG = tabs.querySelector('[data-sgadd]');
+    if (addG) addG.onclick = addStickerGroup;
   }
   const g = $('#stGrid');
-  g.innerHTML = list.map(s => '<div class="st-cell" data-id="' + s.id + '"><img src="' + (ASSET_URLS.get(s.assetId) || '') + '" alt=""></div>').join('')
+  g.innerHTML = (list.length ? '' : '<div class="list-note" style="grid-column:1/-1;padding:6px 2px">这个分组还是空的，长按别的表情可以把它移进来。</div>') +
+    list.map(s => '<div class="st-cell" data-id="' + s.id + '"><img src="' + (ASSET_URLS.get(s.assetId) || '') + '" alt=""></div>').join('')
     + '<button class="st-cell" id="stAddCell" style="border:1px dashed #d8d8d8">' + svg('plus') + '</button>';
   $('#stAddCell').onclick = () => $('#fileSticker').click();
 }
@@ -7797,7 +7884,7 @@ function bindUI() {
   };
 
   // 表情长按删除
-  bindLongPress($('#stGrid'), '.st-cell', el => { if (el.dataset.id) deleteSticker(el.dataset.id); });
+  bindLongPress($('#stGrid'), '.st-cell', el => { if (el.dataset.id) stickerActions(el.dataset.id); });
 
   window.addEventListener('resize', () => { scrollBottom(); });
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => scrollBottom());
@@ -9224,7 +9311,15 @@ function ntAvaHTML(av, nm, cls) {
 function notifWho(n) {
   const c = n && n.chatId ? chatById(n.chatId) : null;
   if (c) return { id: c.id, name: c.name || 'TA', avatar: c.avatar || null };
-  return { id: (n && n.chatId) || null, name: (n && n.name) || S.settings.taName || 'TA', avatar: S.settings.taAvatar || null };
+  /* 没记住 id 的老通知：按名字反查一个会话，头像才不会全变成同一个人 */
+  const nm = String((n && n.name) || '').trim();
+  if (nm) {
+    const byName = (S.chats || []).find(function (x) { return x.type !== 'group' && (x.name === nm || x.nick === nm); });
+    if (byName) return { id: byName.id, name: byName.name || nm, avatar: byName.avatar || null };
+    return { id: null, name: nm, avatar: null };   /* 认不出是谁就按名字首字给个色，别套全局头像 */
+  }
+  const one = chatList()[0];
+  return { id: (one || {}).id || null, name: (one && one.name) || S.settings.taName || 'TA', avatar: (one && one.avatar) || null };
 }
 function notifText(n) {
   const w = notifWho(n), ta = w.name;
