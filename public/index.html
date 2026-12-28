@@ -3476,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v171';
+const APP_VER = 'v172';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4441,37 +4441,50 @@ async function claimOrphanCards() {
 function orphanCards() { return (S.allCards || []).filter(function (c) { return !c.chatId; }); }
 /* 字卡体检：把所有 TA 说过的话跟每个人的卡逐条比对，抓「用了别人的卡」的现行 */
 async function cardAudit() {
-  const chats = S.chats || [];
+  /* 判定刻意保守：只看「这句里是否整句出现了别人卡里的原话」，
+     忽略标点、忽略 4 字以内的高频短句，拼卡也能过，避免误报。 */
+  const stripPunct = function (t) {
+    return String(t || '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '').toLowerCase();
+  };
+  const chats = (S.chats || []).slice();
   const nameOf = function (id) { const c = chats.find(function (x) { return x.id === id; }); return c ? (c.name || 'TA') : '（没归谁）'; };
-  const owners = {};
-  (S.allCards || []).forEach(function (c) {
-    const t = norm(c.text || '');
-    if (!t || !c.chatId) return;
-    owners[t] = owners[t] || [];
-    if (owners[t].indexOf(c.chatId) < 0) owners[t].push(c.chatId);
+  const cards = (S.allCards || []).filter(function (c) { return c.chatId && String(c.text || '').trim(); });
+  const per = chats.map(function (c) {
+    return (c.name || 'TA') + ' ' + cards.filter(function (x) { return x.chatId === c.id; }).length + ' 张';
   });
   let msgs = [];
   try { msgs = await dbAll('messages'); } catch (e) { msgs = []; }
-  const taMsgs = msgs.filter(function (m) { return m.side === 'ta' && m.kind === 'text' && m.chatId && String(m.text || '').trim(); }).slice(-400);
+  const taMsgs = msgs.filter(function (m) { return m.side === 'ta' && m.kind === 'text' && m.chatId && String(m.text || '').trim(); }).slice(-300);
   const bad = [];
   taMsgs.forEach(function (m) {
-    const raw = String(m.text || '').trim();
-    /* 拼卡出来的句子是几张卡接起来的，按每一小段比 */
-    const segs = raw.split(/[。！？!?～~…\n]+/).map(function (x) { return norm(x); }).filter(Boolean);
-    const mine = (S.allCards || []).filter(function (c) { return c.chatId === m.chatId; }).map(function (c) { return norm(c.text || ''); });
-    const hitOther = [];
-    segs.forEach(function (sg) {
-      if (mine.indexOf(sg) >= 0) return;
-      const os = owners[sg];
-      if (os && os.length && os.indexOf(m.chatId) < 0) hitOther.push({ text: sg, from: os });
+    const msgS = stripPunct(m.text);
+    if (!msgS) return;
+    const mine = cards.filter(function (c) { return c.chatId === m.chatId; }).map(function (c) { return stripPunct(c.text); }).filter(function (t) { return t.length >= 2; });
+    if (mine.some(function (t) { return msgS.indexOf(t) >= 0; })) return;
+    const others = [];
+    cards.forEach(function (c) {
+      if (c.chatId === m.chatId) return;
+      const t = stripPunct(c.text);
+      if (t.length < 4) return;
+      if (msgS.indexOf(t) >= 0 && others.indexOf(c.chatId) < 0) others.push(c.chatId);
     });
-    if (hitOther.length) bad.push({ who: nameOf(m.chatId), text: raw, from: hitOther });
+    if (others.length) bad.push({ who: nameOf(m.chatId), text: String(m.text || ''), from: others.map(function (id) { return { from: [id] }; }) });
   });
-  const per = chats.map(function (c) { return (c.name || 'TA') + ' ' + cardCountOf(c.id) + ' 张'; });
-  S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-20), orphan: orphanCards().length, total: taMsgs.length };
+  /* 另一个会「看着像串」的真事：同一句话被存进了好几个人名下 */
+  const byText = {};
+  cards.forEach(function (c) {
+    const t = stripPunct(c.text);
+    if (t.length < 2) return;
+    if (!byText[t]) byText[t] = { text: String(c.text || ''), ids: [] };
+    if (byText[t].ids.indexOf(c.chatId) < 0) byText[t].ids.push(c.chatId);
+  });
+  const dup = Object.keys(byText).filter(function (k) { return byText[k].ids.length > 1; }).map(function (k) { return byText[k]; });
+  S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-10), dup: dup.slice(0, 8), orphan: orphanCards().length, total: taMsgs.length };
   try { persistSettings(); } catch (e) { }
   paintAuditBox(); renderCardLib();
-  toast(bad.length ? ('抓到 ' + bad.length + ' 条用了别人的卡') : '最近 ' + taMsgs.length + ' 条 TA 的话都出自他自己的卡', 2600);
+  if (bad.length) toast('发现 ' + bad.length + ' 条确实用了别人的卡', 2200);
+  else if (dup.length) toast('没串用，但有 ' + dup.length + ' 句同时存在于几个人的卡里', 2600);
+  else toast('没发现串用', 2000);
 }
 async function adoptOrphanCards() {
   const cid = cardChatId();
@@ -6104,14 +6117,17 @@ function paintAuditBox() {
   if (a) {
     const okAll = !a.bad.length;
     body = '<div class="list-note" style="margin-top:8px;color:' + (okAll ? '#2b8a3e' : '#c0392b') + '">' +
-      (okAll ? ('最近 ' + a.total + ' 条他发的话，全部出自他自己的卡 ✓') :
+      (okAll ? ('没发现串用 ✓（查了最近 ' + a.total + ' 条他发的话）') :
         ('发现 ' + a.bad.length + ' 条「用了别人的卡」：') +
         a.bad.map(function (b) {
           return '<br>· <b>' + esc(b.who) + '</b> 说了「' + esc(b.text) + '」→ 这句在 <b>' +
             (b.from || []).map(function (o) { return esc((o.from || []).map(nameOf2).filter(Boolean).join('/')); }).join('、') +
             '</b> 的卡里';
         }).join('')) +
-      '<br><span style="color:#6F757E">' + a.per.join(' · ') + (a.orphan ? (' · 没归谁 ' + a.orphan + ' 张') : '') + '</span></div>';
+      '<br><span style="color:#6F757E">' + a.per.join(' · ') + (a.orphan ? (' · 没归谁 ' + a.orphan + ' 张') : '') + '</span>' +
+      ((a.dup && a.dup.length) ? ('<div style="margin-top:6px;color:#b26a00">这几句同时存在几个人的卡里（所以看着像串）' +
+        a.dup.map(function (d) { return '<br>· 「' + esc(d.text) + '」→ ' + d.ids.map(nameOf2).filter(Boolean).join('、'); }).join('') + '</div>') : '') +
+      '</div>';
   }
   box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + btn +
     '<span style="font-size:12px;color:#8A9099">查出 TA 说过的话是不是他自己的卡</span></div>' + body;
