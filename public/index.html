@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v162';
+const APP_VER = 'v163';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9459,6 +9459,18 @@ async function flushFeedPending() {
     }
     const p = postById(it.pid);
     if (!p) continue;
+    /* 「仅 X 可见」：这条只归 X，别人排进来的动作一律作废，改成 X 来做 */
+    if (p.vis && it.type !== 'taPost') it.by = p.vis;
+    if (it.type === 'taLike') {
+      p.likes = Array.isArray(p.likes) ? p.likes : [];
+      const who = it.by || p.vis || null;
+      if (!who || p.likes.indexOf(who) < 0) {
+        if (who) p.likes.push(who);
+        pushNotif({ kind: 'like', pid: p.id, chatId: who });
+        changed = true; msg = taNameOf(who) + ' 赞了你的动态';
+      }
+      continue;
+    }
     if (it.type === 'taCmt' || it.type === 'taReply') {
       p.comments = p.comments || [];
       if (it.type === 'taCmt' && countTaCmts(p.comments) >= cfg.cmtMax) continue;
@@ -9481,12 +9493,13 @@ async function flushFeedPending() {
       pushNotif({ kind: it.type === 'taReply' ? 'reply' : 'cmt', pid: p.id, text: cText, chatId: taObj.by || null });
       changed = true; msg = taNameOf(it.by) + (it.type === 'taReply' ? ' 回复了你的评论' : ' 评论了你的动态');
     } else if (it.type === 'taRt') {
-      if ((S.feed.posts || []).some(x => x.side === 'ta' && x.rtOf === p.id)) continue;
+      if ((S.feed.posts || []).some(x => x.side === 'ta' && x.rtOf === p.id && (x.by || null) === (it.by || null))) continue;
       const a = postAuthor(p);
       S.feed.posts.push({ id: uid(), side: 'ta', by: it.by || (chatList()[0] || {}).id, rtOf: p.id,
         text: '转发了 @' + a.id + '：' + String(p.text || ''), ts: Date.now(), likes: [], vis: p.vis || null });
       p.rts = Array.isArray(p.rts) ? p.rts : [];
-      if (p.rts.indexOf('ta') < 0) p.rts.push('ta');
+      const rWho = it.by && p.vis ? it.by : 'ta';
+      if (p.rts.indexOf(rWho) < 0) p.rts.push(rWho);
       pushNotif({ kind: 'rt', pid: p.id, chatId: it.by || (chatList()[0] || {}).id || null });
       changed = true; msg = taNameOf(it.by) + ' 转发了你的动态';
     }
@@ -9700,6 +9713,10 @@ async function publishPost() {
     }
     if (Math.random() * 100 < cfg.rtRate) {
       enqueueFeedItem({ type: 'taRt', pid: post.id, by: actor, at: Date.now() + stagger + (6000 + Math.random() * 8000) });
+    }
+    /* 点赞：只有被允许看这条的人才会赞；「仅 X 可见」就是 X 一定赞一下，别人一个都不碰 */
+    if (post.vis || Math.random() * 100 < cfg.pubCmtRate) {
+      enqueueFeedItem({ type: 'taLike', pid: post.id, by: actor, at: Date.now() + stagger + (1200 + Math.random() * 2600) });
     }
   });
   await saveFeed();
