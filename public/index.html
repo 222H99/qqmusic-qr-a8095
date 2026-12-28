@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v157';
+const APP_VER = 'v158';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4123,6 +4123,7 @@ async function loadAll() {
   for (const st of S.stickers) {
     if (!st.chatId && firstChat) { st.chatId = firstChat; await dbPut('stickers', st); }
   }
+  await claimOrphanCards();
   await ensureCardLibs();
   await cleanBuiltinSeed();
   const svs = await kvGet('surveys');
@@ -4389,6 +4390,18 @@ async function cleanBuiltinSeed() {
       S.chats = S.chats.filter(x => x.id !== c.id);
     }
   } catch (e) { }
+}
+/* 老数据里没有归属人的字卡/分组：认领到对应会话，别再让所有人共用同一批 */
+async function claimOrphanCards() {
+  const ids = (S.chats || []).map(c => c.id);
+  const first = (S.chatId && ids.indexOf(S.chatId) >= 0) ? S.chatId : (ids[0] || null);
+  if (!first) return;
+  for (const c of (S.allCards || [])) {
+    if (!c.chatId || ids.indexOf(c.chatId) < 0) { c.chatId = first; try { await dbPut('cards', c); } catch (e) { } }
+  }
+  for (const g of (S.allGroups || [])) {
+    if (!g.chatId || ids.indexOf(g.chatId) < 0) { g.chatId = first; try { await dbPut('groups', g); } catch (e) { } }
+  }
 }
 async function ensureCardLibs() {
   S.cards = S.allCards.filter(x => x.chatId === S.chatId);
@@ -5995,7 +6008,9 @@ function renderCardLib() {
   const chatName = esc(c.name || 'TA');
   $('#libBody').innerHTML =
     chips +
-    '<div class="list-note" style="padding:8px 14px 0">每人的字卡各存一份：现在看的是「' + chatName + '」的题库，只有他能用这些字卡回你。</div>' +
+    '<div class="list-note" style="padding:8px 14px 0">' +
+      (total ? ('每人的字卡各存一份：现在看的是「' + chatName + '」的题库，只有他能用这些字卡回你。')
+             : ('「' + chatName + '」还没有自己的字卡，加几张或导入一份，否则他只能用内置的 5 句默认话术回你。')) + '</div>' +
     '<div class="sec" style="margin-top:10px">' +
       row('chat', 'card', '聊天字卡', '对方在聊天里回你时抽一句 · ' + grp('chat') + ' 组', chat.length, ' 张') +
     '</div>' +
@@ -8511,10 +8526,9 @@ function feedCfg() {
   };
 }
 function taTextPool(cid) {
-  let arr = (S.allCards || []).filter(isReplyCard).filter(c => !cid || !c.chatId || c.chatId === cid)
+  let arr = (S.allCards || []).filter(isReplyCard).filter(c => !cid || c.chatId === cid)
     .map(c => String(c.text || '').trim()).filter(Boolean);
-  /* 这个人自己没字卡时，退回全库，别发不出话 */
-  if (cid && !arr.length) arr = (S.allCards || []).filter(isReplyCard).map(c => String(c.text || '').trim()).filter(Boolean);
+  /* 只用自己的：这个联系人没配字卡就不发，绝不借别人的 */
   const lim = feedCfg().cardLimit;
   if (lim > 0 && arr.length > lim) arr = arr.slice().sort(() => Math.random() - 0.5).slice(0, lim);
   return arr;
@@ -9391,7 +9405,7 @@ async function taSayTo(chatId, text) {
   }
   /* 兜底：没传文案就从他自己的字卡里抽一句，别发个空气泡出去 */
   if (!String(m.text || '').trim()) {
-    const pool2 = (S.allCards || []).filter(function (c) { return !c.chatId || c.chatId === chatId; });
+    const pool2 = (S.allCards || []).filter(function (c) { return c.chatId === chatId && isReplyCard(c); });
     if (!pool2.length) return;
     m.text = pool2[Math.floor(Math.random() * pool2.length)].text || '';
     if (!m.text.trim()) return;
