@@ -362,11 +362,11 @@ body.is-scroll .page-body,body.is-scroll .page-body *,body.is-scroll .msgs,body.
 #msgs.hasbg, .chatdetail .msgs.hasbg{background-color:transparent !important}
 .inputbar{
   flex:0 0 auto;background:var(--bar-bg);border-top:.5px solid var(--line);
-  padding:2px 9px calc(2px + var(--safe-b));
+  padding:6px 9px max(8px, calc(var(--safe-b) - 22px));
   display:flex;align-items:center;gap:6px;position:relative;z-index:7;
 }
 /* 键盘弹起时安全区已经被键盘占掉，再留就是一条空缝（以前输入栏浮在键盘上方老高一截就是这个） */
-body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:2px}
+body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
 .input-wrap{
   flex:1;min-height:36px;max-height:98px;overflow:hidden;
   background:rgba(120,125,135,.15);border-radius:18px;padding:6px 14px;display:flex;align-items:center;
@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v147';
+const APP_VER = 'v148';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
