@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v166';
+const APP_VER = 'v167';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8121,7 +8121,7 @@ function _renderChatList() {
       groupAvHTML(c) +
       '<div class="ci-main"><div class="ci-top"><div class="ci-name">' + esc(c.name || 'TA') + '</div>' +
       '<div class="ci-time">' + (c.ts ? listTime(c.ts) : '') + '</div></div>' +
-      '<div class="ci-msg">' + (c.mute ? '<span class="ci-mute">静音</span>' : '') + esc(stripCardTag(c.lastText) || '点这里开始聊天') + '</div></div>' +
+      '<div class="ci-msg">' + (c.mute ? '<span class="ci-mute">' + svg('close', 'xs') + '</span>' : '') + esc(stripCardTag(c.lastText) || '点这里开始聊天') + '</div></div>' +
       (n ? '<span class="ci-dot">' + (n > 99 ? '99+' : n) + '</span>' : '');
     btn.onclick = function () {
       if (wrap.classList.contains('open')) { wrap.classList.remove('open'); return; }
