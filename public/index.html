@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v164';
+const APP_VER = 'v165';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3629,8 +3629,16 @@ async function saveAsset(blob, retried) {
   }
   const u = URL.createObjectURL(blob);
   ASSET_URLS.set(id, u);
+  if (Array.isArray(S._assetKeys) && S._assetKeys.indexOf(id) < 0) S._assetKeys.push(id);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
   return id;
+}
+/* 资产 id 列表单独缓存：只读 key，不把整库 blob 拖进内存 */
+async function allAssetKeys() {
+  if (!Array.isArray(S._assetKeys)) {
+    try { S._assetKeys = await idbReq(store('assets').getAllKeys()); } catch (e) { S._assetKeys = []; }
+  }
+  return S._assetKeys;
 }
 /* 清掉没有引用的图片资产，给新照片腾地方 */
 async function pruneAssets() {
@@ -3653,6 +3661,7 @@ async function pruneAssets() {
     if (a.ts && Date.now() - a.ts < 60000) continue;
     try { await dbDel('assets', a.id); n++; } catch (e) { }
   }
+  if (n) S._assetKeys = null;
   return n;
 }
 
@@ -3870,12 +3879,15 @@ function msgAvatarOf(m) {
     if (c && c.avatar) return c.avatar;
   }
   const cc = currentChat();
-  if (cc && cc.type === 'group' && cc.members && cc.members.length && m.memberName) {
+  const isGroup = !!(cc && cc.type === 'group');
+  if (isGroup && cc.members && cc.members.length && m.memberName) {
     const f = cc.members.find(x => x && x.name === m.memberName);
     if (f && f.avatar) return f.avatar;
   }
-  /* 认不出是谁就不套任何人的头像，交给首字渐变，绝不借用别人的脸 */
-  return null;
+  /* 双人会话就用设置里那位的头像；群里认不出是谁才交给首字渐变，绝不借别人的脸 */
+  if (isGroup) return null;
+  if (cc && cc.avatar) return cc.avatar;
+  return s.taAvatar || null;
 }
 function groupMemberPick(chat) {
   if (!chat || chat.type !== 'group' || !chat.members || !chat.members.length) return null;
@@ -4190,6 +4202,7 @@ async function switchChat(id) {
   renderChatAll();
   applyChatBg();
   scheduleStatusRotate();
+  try { hideDayCard(); if (chat.type !== 'group') ensureDayCard(); } catch (e) { }
 }
 async function loadRecentMessages(n) {
   const idx = store('messages').index('ts');
@@ -4210,6 +4223,7 @@ async function loadRecentMessages(n) {
   S._more = out.length >= n;
   return out;
 }
+let _assetAllWarmed = false;
 async function preloadAssets() {
   const ids = new Set();
   S.messages.forEach(m => { if (m.assetId) ids.add(m.assetId); });
@@ -4218,11 +4232,20 @@ async function preloadAssets() {
   [k.myAvatar, k.taAvatar, k.dayPhoto, k.skin.bgAsset].forEach(x => x && ids.add(x));
   const _tb = k.skin.tabBg || {};
   Object.keys(_tb).forEach(function (key) { if (_tb[key] && _tb[key].asset) ids.add(_tb[key].asset); });
-  S.chats.forEach(c => { if (c.bgAsset) ids.add(c.bgAsset); });
+  S.chats.forEach(function (c) {
+    if (c.avatar) ids.add(c.avatar);
+    if (c.bgAsset) ids.add(c.bgAsset);
+    (c.members || []).forEach(function (m) { if (m && m.avatar) ids.add(m.avatar); });
+  });
   (k.myPhotos || []).forEach(x => x && ids.add(x));
   ((S.feed && S.feed.posts) || []).forEach(p => { if (p && p.img) ids.add(p.img); });
-  try { const all = await dbAll('assets'); all.forEach(r => { if (r && r.id) ids.add(r.id); }); } catch (e) { }
-  await Promise.all(Array.from(ids).map(assetUrl));
+  /* 整库只扫一次：之后切会话不再把全部资产过一遍 */
+  if (!_assetAllWarmed) {
+    try { const keys = await allAssetKeys(); keys.forEach(key => { if (key) ids.add(key); }); _assetAllWarmed = true; } catch (e) { }
+  }
+  const need = [];
+  ids.forEach(function (id) { if (id && !ASSET_URLS.has(id)) need.push(id); });
+  await Promise.all(need.map(assetUrl));
 }
 
 /* =========================================================
@@ -8053,7 +8076,14 @@ function previewText(m) {
   return stripCardTag(m.text);
 }
 const chatTap = { timer: null, id: null };
+let _rclQueued = false;
 function renderChatList() {
+  if (_rclQueued) return;
+  _rclQueued = true;
+  const run = function () { _rclQueued = false; try { _renderChatList(); } catch (e) { } };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 16);
+}
+function _renderChatList() {
   try { paintPinBar(); } catch (e) { }
   try { paintMeCard(); } catch (e) { }
   const s = S.settings;
@@ -8293,10 +8323,17 @@ function paintMeCard() {
     await persistSettings(); paintMeCard(); renderMe();
   };
 }
+function hideDayCard() {
+  const box = $('#dayCard');
+  if (!box) return;
+  box.style.display = 'none';
+  if (box.innerHTML) box.innerHTML = '';
+  box.dataset.hidden = '1';
+}
 function ensureDayCard() {
   const chat = currentChat();
   const today = new Date().toDateString();
-  if (!chat) { paintDayCard(); return; }
+  if (!chat || chat.type === 'group') { hideDayCard(); return; }
   const pool = dayPool(chat);
   if (!chat.dayCardText || chat.dayCardDate !== today) {
     chat.dayCardText = pickFromPool(pool, '') || '还没有字卡，去加一张';
@@ -8314,8 +8351,9 @@ function paintDayCard() {
   if (!box) return;
   const s = S.settings;
   const c = currentChat();
-  /* 没有联系人的空站不显示今日字卡（否则会露出「还没有字卡 / @TA」的空壳） */
-  if (!c) { box.style.display = 'none'; return; }
+  /* 没有联系人的空站、以及群聊，都不显示今日字卡（群没有「他」，也没有他的字卡） */
+  if (!c || c.type === 'group') { hideDayCard(); return; }
+  delete box.dataset.hidden;
   box.style.display = '';
   const taName = (c && c.name) || s.taName || 'TA';
   const taWx = (c && c.wxid) || s.taWxid || '—';
