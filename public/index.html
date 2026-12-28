@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v155';
+const APP_VER = 'v156';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -5727,10 +5727,12 @@ function bindLongPress(container, selector, cb) {
   let timer = null, target = null, sx = 0, sy = 0;
   const stop = () => { clearTimeout(timer); if (target) target.classList.remove('pressing'); target = null; };
   container.addEventListener('pointerdown', e => {
-    /* 手指落在按钮上就是点按钮，别当成整块长按（否则点「回复」会弹出删除确认） */
-    if (e.target.closest('button, .icon-btn, .xp-cbar, .xp-crep')) return;
     const el = e.target.closest(selector);
     if (!el) return;
+    /* 手指落在「块里面的小按钮」上就是点按钮，别当成整块长按（否则点「回复」会弹删除确认）；
+       但目标行本身就是 button 时不拦，否则会话行、联系人行永远长按不出菜单 */
+    const b = e.target.closest('button, .icon-btn, .xp-cbar, .xp-crep');
+    if (b && b !== el) return;
     clearTimeout(timer);
     target = el; sx = e.clientX; sy = e.clientY;
     timer = setTimeout(() => {
@@ -8508,8 +8510,11 @@ function feedCfg() {
     pubCmtRate: num(s.pubCmtRate, 45), cardLimit: num(s.cardLimit, 0)
   };
 }
-function taTextPool() {
-  let arr = (S.allCards || []).filter(isReplyCard).map(c => String(c.text || '').trim()).filter(Boolean);
+function taTextPool(cid) {
+  let arr = (S.allCards || []).filter(isReplyCard).filter(c => !cid || !c.chatId || c.chatId === cid)
+    .map(c => String(c.text || '').trim()).filter(Boolean);
+  /* 这个人自己没字卡时，退回全库，别发不出话 */
+  if (cid && !arr.length) arr = (S.allCards || []).filter(isReplyCard).map(c => String(c.text || '').trim()).filter(Boolean);
   const lim = feedCfg().cardLimit;
   if (lim > 0 && arr.length > lim) arr = arr.slice().sort(() => Math.random() - 0.5).slice(0, lim);
   return arr;
@@ -8561,6 +8566,12 @@ function igStat(n, label, key) {
 }
 function myFollows() { return Array.isArray(S.feed.follows) ? S.feed.follows : []; }
 function chatList() { return (S.chats || []).filter(c => c.type !== 'group'); }
+/* 谁是「他」：多联系人时每次动作都随机落到某个真实联系人身上，别全都算到第一个 */
+function pickActorId(exclude) {
+  const pool = chatList().filter(c => c.id !== exclude);
+  if (!pool.length) return (chatList()[0] || {}).id || null;
+  return pool[Math.floor(Math.random() * pool.length)].id;
+}
 function chatWxid(c) { return c && (c.wxid || ('wxid_' + String(c.id || '').slice(-6))); }
 function postsOfChat(cid) {
   const def = chatList()[0] && chatList()[0].id;
@@ -9113,7 +9124,7 @@ async function sendPostComment() {
   if (cfg.cmtRate <= 0) return;
   const span = Math.max(1, cfg.cmtSlowSec - cfg.cmtFastSec);
   const wait = (cfg.cmtFastSec + Math.random() * span) * 1000;
-  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, at: Date.now() + Math.max(1000, wait) });
+  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: (target && target.side !== 'me' && target.by) ? target.by : pickActorId(), at: Date.now() + Math.max(1000, wait) });
   await saveFeed();
 }
 /* ---------- 别人的主页（联系人主页） ---------- */
@@ -9195,14 +9206,20 @@ function ntAvaHTML(av, nm, cls) {
   return '<div class="' + cls + '" style="background:' + avaGrad(nm || 'TA') + ';color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center">' +
     esc(String(nm || 'TA').slice(0, 1)) + '</div>';
 }
+/* 一条通知到底是谁的：各算各的，别都挂到第一个联系人身上 */
+function notifWho(n) {
+  const c = n && n.chatId ? chatById(n.chatId) : null;
+  if (c) return { id: c.id, name: c.name || 'TA', avatar: c.avatar || null };
+  return { id: (n && n.chatId) || null, name: (n && n.name) || S.settings.taName || 'TA', avatar: S.settings.taAvatar || null };
+}
 function notifText(n) {
-  const ta = S.settings.taName || 'TA';
+  const w = notifWho(n), ta = w.name;
   if (n.kind === 'post') return ta + ' 发了一条动态';
   if (n.kind === 'cmt') return ta + ' 评论了你的动态';
   if (n.kind === 'reply') return ta + ' 回复了你的评论';
   if (n.kind === 'rt') return ta + ' 转发了你的动态';
   if (n.kind === 'like') return ta + ' 赞了你的动态';
-  if (n.kind === 'letter') return (n.name || ta) + (n.reply ? ' 回了一封信' : ' 给你写了一封信');
+  if (n.kind === 'letter') return ta + (n.reply ? ' 回了一封信' : ' 给你写了一封信');
   return ta + ' 有新动作';
 }
 function notifIcon(kind) {
@@ -9226,14 +9243,12 @@ function renderNotif() {
     body.innerHTML = '<div class="empty-line">还没有消息<br>TA 发动态、评论、转发、点赞都会出现在这里</div>';
     return;
   }
-  const taName = S.settings.taName || 'TA';
-  const chat0 = (chatList()[0] || {});
-  const taAv = chat0.avatar || S.settings.taAvatar || null;
   body.innerHTML = '<div class="nt-wrap">' + arr.map(function (n) {
     const p = postById(n.pid);
+    const w = notifWho(n);
     const txt = n.text || (p ? String(p.text || '').replace(/\s+/g, ' ').slice(0, 60) : '');
     return '<div class="nt-item' + (n.read ? '' : ' unread') + '" data-nid="' + n.id + '">' +
-      ntAvaHTML(taAv, taName, 'nt-ava') +
+      ntAvaHTML(w.avatar, w.name, 'nt-ava') +
       '<div class="nt-body"><div class="nt-t">' + esc(notifText(n)) + '</div>' +
       (txt ? '<div class="nt-x">' + esc(txt) + '</div>' : '') +
       '<div class="nt-time">' + esc(listTime(n.ts)) + '</div></div>' +
@@ -9286,11 +9301,11 @@ async function flushFeedPending() {
   let changed = false, msg = '';
   for (const it of due) {
     if (it.type === 'taPost') {
-      const pool = taTextPool();
+      const pool = taTextPool(it.by);
       if (!pool.length) continue;
       const newId = uid(), body = pool[Math.floor(Math.random() * pool.length)];
       S.feed.posts.push({ id: newId, side: 'ta', by: it.by || (chatList()[0] || {}).id, text: body, ts: Date.now(), likes: [] });
-      pushNotif({ kind: 'post', pid: newId, text: body });
+      pushNotif({ kind: 'post', pid: newId, text: body, chatId: it.by || (chatList()[0] || {}).id || null });
       changed = true; msg = (S.settings.taName || 'TA') + ' 发了一条动态';
       continue;
     }
@@ -9299,7 +9314,7 @@ async function flushFeedPending() {
     if (it.type === 'taCmt' || it.type === 'taReply') {
       p.comments = p.comments || [];
       if (it.type === 'taCmt' && countTaCmts(p.comments) >= cfg.cmtMax) continue;
-      const pool = taTextPool();
+      const pool = taTextPool(it.by);
       if (!pool.length) continue;
       let cText = it.text;
       if (!cText) {
@@ -9315,7 +9330,7 @@ async function flushFeedPending() {
         taObj.to = { id: it.re, name: w2 ? (w2.nick || w2.name || cmtNameOf(tgtC.side)) : cmtNameOf(tgtC.side), side: tgtC.side };
       }
       pushCmtReply(p, tgtC ? it.re : null, taObj);
-      pushNotif({ kind: it.type === 'taReply' ? 'reply' : 'cmt', pid: p.id, text: cText });
+      pushNotif({ kind: it.type === 'taReply' ? 'reply' : 'cmt', pid: p.id, text: cText, chatId: taObj.by || null });
       changed = true; msg = (S.settings.taName || 'TA') + (it.type === 'taReply' ? ' 回复了你的评论' : ' 评论了你的动态');
     } else if (it.type === 'taRt') {
       if ((S.feed.posts || []).some(x => x.side === 'ta' && x.rtOf === p.id)) continue;
@@ -9323,7 +9338,7 @@ async function flushFeedPending() {
       S.feed.posts.push({ id: uid(), side: 'ta', by: it.by || (chatList()[0] || {}).id, rtOf: p.id, text: '转发了 @' + a.id + '：' + String(p.text || ''), ts: Date.now(), likes: [] });
       p.rts = Array.isArray(p.rts) ? p.rts : [];
       if (p.rts.indexOf('ta') < 0) p.rts.push('ta');
-      pushNotif({ kind: 'rt', pid: p.id });
+      pushNotif({ kind: 'rt', pid: p.id, chatId: it.by || (chatList()[0] || {}).id || null });
       changed = true; msg = (S.settings.taName || 'TA') + ' 转发了你的动态';
     }
   }
@@ -9344,7 +9359,7 @@ async function taPostTick() {
   if (now - lastTa < gap) { S.ui.taRollAt = now + Math.min(gap, 120000); return; }
   S.ui.taRollAt = now + gap;
   if (Math.random() * 100 > cfg.postRate) return;
-  enqueueFeedItem({ type: 'taPost', at: now + 1000 + Math.random() * 4000 });
+  enqueueFeedItem({ type: 'taPost', by: pickActorId(), at: now + 1000 + Math.random() * 4000 });
   await saveFeed();
 }
 /* ---------- TA 主动发消息（按设置的间隔，后台也照跑，切屏回来补发） ---------- */
@@ -9521,17 +9536,17 @@ async function publishPost() {
   const post = { id: uid(), side: 'me', text: text, img: img, ts: Date.now(), likes: ['ta'], favs: [], rts: [], comments: [], vis: S.ui.postVis || null };
   S.ui.postVis = null;
   S.feed.posts.push(post);
-  pushNotif({ kind: 'like', pid: post.id });
+  pushNotif({ kind: 'like', pid: post.id, chatId: (currentChat() || {}).id || null });
   const cfg = feedCfg();
   const nm = S.settings.taName || 'TA';
   const by = (currentChat() || {}).id;
   /* 到点才动：先按概率决定排不排，再算出该在什么时间发生 */
   if (taTextPool().length) {
     if (Math.random() * 100 < cfg.pubCmtRate) {
-      enqueueFeedItem({ type: 'taCmt', pid: post.id, at: Date.now() + (3000 + Math.random() * 5000) });
+      enqueueFeedItem({ type: 'taCmt', pid: post.id, by: pickActorId(), at: Date.now() + (3000 + Math.random() * 5000) });
     }
     if (Math.random() * 100 < cfg.rtRate) {
-      enqueueFeedItem({ type: 'taRt', pid: post.id, by: by, at: Date.now() + (6000 + Math.random() * 8000) });
+      enqueueFeedItem({ type: 'taRt', pid: post.id, by: pickActorId(), at: Date.now() + (6000 + Math.random() * 8000) });
     }
   }
   await saveFeed();
@@ -9731,7 +9746,7 @@ function letterChatId() {
 function letterPreview(l) {
   const reps = letterReplies(l);
   const last = reps.length ? reps[reps.length - 1] : null;
-  if (last && last.text) return (letterName(last.side) + '：' + last.text).replace(/\s+/g, ' ');
+  if (last && last.text) return (letterName(last.side, l) + '：' + last.text).replace(/\s+/g, ' ');
   return String(l.text || '').replace(/\s+/g, ' ');
 }
 function renderLetters() {
@@ -9886,7 +9901,7 @@ async function maybeLetter(silent) {
       guard++;
       if (cursor >= dayStart.getTime() && Math.random() * 100 <= cfg.rate) {
         const letter = {
-          id: uid(), side: 'ta', chatId: letterToId() || null,
+          id: uid(), side: 'ta', chatId: pickActorId() || letterToId() || null,
           text: letterTextFrom(letterToId(), null, cfg.minLines, cfg.maxLines),
           ts: cursor, unread: true, read: false, replies: []
         };
@@ -9905,7 +9920,7 @@ async function maybeLetter(silent) {
       /* 主动写来的信也进消息铃铛，否则只有开了信箱才知道 */
       newOnes.forEach(function (letter) {
         try {
-          pushNotif({ kind: 'letter', lid: letter.id, name: letterName('ta', letter), text: String(letter.text || '').slice(0, 40) });
+          pushNotif({ kind: 'letter', lid: letter.id, chatId: letter.chatId || null, name: letterName('ta', letter), text: String(letter.text || '').slice(0, 40) });
         } catch (e) { }
       });
       if (!silent) {
@@ -9931,8 +9946,8 @@ async function deliverLetterReply(letterId) {
     l.unread = false; renderLetterView();
   }
   renderDiscover();
-  try { pushNotif({ kind: 'letter', lid: l.id, reply: 1, name: letterName('ta', l), text: String(makePreviewOf(l) || '') }); } catch (e) { }
-  toast(letterName('ta') + ' 回信了');
+  try { pushNotif({ kind: 'letter', lid: l.id, reply: 1, chatId: l.chatId || null, name: letterName('ta', l), text: String(makePreviewOf(l) || '') }); } catch (e) { }
+  toast(letterName('ta', l) + ' 回信了');
   try { beep('msg'); } catch (e) { }
   return true;
 }
@@ -10469,9 +10484,12 @@ async function deleteChatData(id) {
     toast('已删除');
     return;
   }
-  const next = S.chats[0];
-  await switchChat(next.id);
-  refreshViews();
+  /* 只有删掉的正是你正在看的会话才切走，别的会话里删人不要把你弹到第一个 */
+  if (S.chatId === id) {
+    const next = S.chats[0];
+    if (next) await switchChat(next.id);
+  }
+  renderChatList(); refreshViews();
   toast('已删除');
 }
 /* ---------- 搜索聊天记录 ---------- */
