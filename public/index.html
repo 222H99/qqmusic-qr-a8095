@@ -298,6 +298,7 @@ body.is-scroll .page-body,body.is-scroll .page-body *,body.is-scroll .msgs,body.
 @keyframes qhint{0%,100%{box-shadow:none}30%,65%{box-shadow:0 0 0 2px rgba(138,143,152,.45)}}
 .msg.cont{margin-top:-10px}
 .msg.cont .avatar{visibility:hidden}
+.msg.cont .msg-name{display:none}
 .msg .quote{
   display:flex;gap:8px;align-items:stretch;max-width:100%;margin-bottom:6px;
   background:rgba(128,128,128,.16);border-radius:10px;padding:7px 10px;
@@ -3474,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v154';
+const APP_VER = 'v155';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3859,12 +3860,36 @@ function quoteHTML(q) {
   return '<div class="quote"><span class="qbar"></span><div class="qbody2"><b>' + esc(q.name || '') +
     '</b><span>' + esc(q.text || '[图片]') + '</span></div></div>';
 }
+/* 群聊里一条消息该用谁的头像：先认成员本人，再退回成员会话 / 群成员表 / 全局 TA，绝不留空 */
+function msgAvatarOf(m) {
+  const s = S.settings;
+  if (!m || m.side === 'me') return s.myAvatar || null;
+  if (m.memberAvatar) return m.memberAvatar;
+  if (m.memberId) {
+    const c = (S.chats || []).find(x => x && x.id === m.memberId);
+    if (c && c.avatar) return c.avatar;
+  }
+  const cc = currentChat();
+  if (cc && cc.type === 'group' && cc.members && cc.members.length) {
+    const f = m.memberName ? cc.members.find(x => x && x.name === m.memberName) : null;
+    if (f && f.avatar) return f.avatar;
+    if (!m.memberName) {
+      const g = cc.members.find(x => x && x.avatar);
+      if (g) return g.avatar;
+    }
+  }
+  return s.taAvatar || null;
+}
+function groupMemberPick(chat) {
+  if (!chat || chat.type !== 'group' || !chat.members || !chat.members.length) return null;
+  return chat.members[Math.floor(Math.random() * chat.members.length)];
+}
 function msgNode(m) {
   const s = S.settings;
   const wrap = document.createElement('div');
   wrap.className = 'msg ' + (m.side === 'me' ? 'me' : 'ta');
   wrap.dataset.id = m.id;
-  const avAsset = m.side === 'me' ? s.myAvatar : (m.memberAvatar || s.taAvatar);
+  const avAsset = msgAvatarOf(m);
   const avLetter = m.side === 'me' ? (s.myName || '我') : (m.memberName || s.taName || 'TA');
   if (m.kind === 'pat') {
     wrap.className = 'msg pat';
@@ -3973,7 +3998,12 @@ function renderChatAll(keepScroll) {
   for (const m of list.slice(start)) {
     const node = msgNode(m);
     if (!prev || m.ts - prev.ts > 30 * 60 * 1000) { frag.appendChild(timeSepNode(m.ts)); prevSide = null; }
-    if (prevSide && prevSide === m.side && m.kind !== 'pat' && Math.abs((m.ts || 0) - ((prev && prev.ts) || 0)) <= 30 * 60 * 1000) node.classList.add('cont');
+    /* 连续消息才收成一组：群里要认人，不是同一个人就别把头像藏掉 */
+    const samePerson = !!prev && (m.side === 'me'
+      ? prev.side === 'me'
+      : (prev.side === 'ta' && String(prev.memberId || '') === String(m.memberId || '')));
+    if (samePerson && m.kind !== 'pat' && prev.kind !== 'pat' &&
+        Math.abs((m.ts || 0) - ((prev && prev.ts) || 0)) <= 30 * 60 * 1000) node.classList.add('cont');
     frag.appendChild(node);
     prevSide = m.kind === 'pat' ? null : m.side;
     prev = m;
@@ -4026,8 +4056,11 @@ function appendMessageNode(m, smooth) {
     box.appendChild(sep);
   }
   const node = msgNode(m);
-  /* 同一侧连发的第 2 条起不再出头像（对齐首条气泡） */
-  if (prev && prev.side === m.side && prev.kind !== 'pat' && m.kind !== 'pat' && gapMs <= 30 * 60 * 1000) {
+  /* 同一个人连发的第 2 条起不再出头像；群里换了人就必须重新出头像 */
+  const sameP = !!prev && (m.side === 'me'
+    ? prev.side === 'me'
+    : (prev.side === 'ta' && String(prev.memberId || '') === String(m.memberId || '')));
+  if (sameP && prev.kind !== 'pat' && m.kind !== 'pat' && gapMs <= 30 * 60 * 1000) {
     node.classList.add('cont');
   }
   box.appendChild(node);
@@ -4403,15 +4436,19 @@ async function pickMyPat() {
   const i = Number(String(v).slice(1));
   patTa(list[i]);
 }
-function patPool() {
-  const gs = S.cardGroups.filter(g => g.kind === 'pat');
-  const ids = gs.map(g => g.id);
-  const pool = S.cards.filter(c => ids.indexOf(c.groupId) >= 0).map(c => c.text);
+function patPool(chatId) {
+  const cid = chatId || S.chatId;
+  /* 各用各的：从全量里按会话挑（S.cardGroups 只是当前会话那一份，群里读不到成员的分组） */
+  const gids = (S.allGroups || []).filter(g => g.kind === 'pat' && (!cid || g.chatId === cid)).map(g => g.id);
+  if (!gids.length) return [];
+  const src = (S.allCards && S.allCards.length ? S.allCards : (S.cards || []));
+  const pool = src.filter(c => gids.indexOf(c.groupId) >= 0 && (!cid || c.chatId === cid)).map(c => c.text).filter(Boolean);
   return pool;   /* 没写拍一拍字卡就不硬塞内置文案 */
 }
 async function patTa(tpl) {
   const c = currentChat(); if (!c) return;
-  const taName = chatRemark(c);   /* 聊天页显示备注 */
+  const _pm = groupMemberPick(c);
+  const taName = _pm ? (_pm.name || 'TA') : chatRemark(c);   /* 群里拍谁就写谁 */
   const mine = myPatTemplates();
   const use = (tpl == null || tpl === '') ? mine[Math.floor(Math.random() * mine.length)] : tpl;
   await pushMessage({ side: 'me', kind: 'pat', text: patLineOf(use, taName) });
@@ -4471,8 +4508,8 @@ function pickReply(chat) {
   let pool = [], member = null;
   if (chat && chat.type === 'group' && chat.members && chat.members.length) {
     member = chat.members[Math.floor(Math.random() * chat.members.length)];
-    pool = S.allCards.filter(c => c.chatId === member.chatId);
-    if (!pool.length) pool = S.allCards.slice();
+    /* 各用各的：只拿这个成员自己的聊天字卡，他一张都没配就走兜底句，不借别人的 */
+    pool = S.allCards.filter(c => c.chatId === member.chatId).filter(isReplyCard);
   } else {
     const gid = (chat && chat.replyGroup) || 'all';
     const mine = (chat ? S.allCards.filter(c => c.chatId === chat.id) : S.cards.slice()).filter(isReplyCard);
@@ -4537,11 +4574,14 @@ async function deliverReply(chatId, depth) {
     setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1600);
     return;
   }
-  if (depth === 0 && Math.random() * 100 < patRate) {
-    const pool = patPool();
-    const txt = pool[Math.floor(Math.random() * pool.length)];
-    const nm = chatRemark(chat);   /* 聊天页显示备注 */
+  const _patMem = groupMemberPick(chat);
+  const _patPool = (depth === 0 && _patMem) ? patPool(_patMem.chatId) : ((depth === 0) ? patPool(chat.id) : []);
+  if (depth === 0 && _patPool.length && Math.random() * 100 < patRate) {
+    const txt = _patPool[Math.floor(Math.random() * _patPool.length)];
+    /* 群里拍谁就写谁的名字，不会把整个群名（两个名字）塞进来 */
+    const nm = _patMem ? (_patMem.name || 'TA') : chatRemark(chat);
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: 'pat', text: /^拍/.test(txt) ? (nm + ' ' + txt) : (nm + ' 拍了拍你，' + txt), chatId: chat.id };
+    if (_patMem) { m.memberId = _patMem.chatId; m.memberName = _patMem.name; m.memberAvatar = _patMem.avatar || null; }
     countsAsReply = false;         /* 拍一拍只是随手动作，不抵掉一条回复 */
     r.text = '[拍了拍]';
   } else if (depth === 0 && pct('redRate')) {
@@ -4578,7 +4618,8 @@ async function deliverReply(chatId, depth) {
     m = { id: uid(), ts: Date.now(), side: 'ta', kind: r.kind, text: r.text, chatId: chat.id };
   }
   if (r.cardId) m.cardId = r.cardId;
-  if (r.member) { m.memberId = r.member.chatId; m.memberName = r.member.name; m.memberAvatar = r.member.avatar || null; }
+  /* 拍一拍已经认定了是谁拍的，别被随机挑的成员再盖掉（否则文本一个名字、头像另一个） */
+  if (r.member && !m.memberId) { m.memberId = r.member.chatId; m.memberName = r.member.name; m.memberAvatar = r.member.avatar || null; }
   const qRate = (S.settings.taQuoteRate == null ? 5 : Number(S.settings.taQuoteRate));
   if (qRate > 0 && m.kind !== 'pat' && m.kind !== 'call' && Math.random() * 100 < qRate) {
     let lastMine = null;
@@ -6263,7 +6304,7 @@ async function importStickerFiles(files) {
   const all = Array.from(files).slice(0, 60);
   const many = all.length > files.length;
   toast('正在导入 0/' + all.length + '…', 60000);
-  let ok = 0, anim = 0, big = 0, saved = 0, before = 0, n = 0;
+  let ok = 0, anim = 0, big = 0, saved = 0, before = 0, n = 0, dupN = 0;
   for (const f of all) {
     n++;
     toast('正在导入 ' + n + '/' + all.length + '…', 60000);
@@ -6288,10 +6329,14 @@ async function importStickerFiles(files) {
           if (b2.size < blob.size) blob = b2;
         }
       }
-      const assetId = await saveAsset(blob);
       const impOwner = stickerOwnerOf(S.ui.stickerOwner);
+      const fp = await blobFp(blob);
+      /* 我的表情全局一份：同一个表情导入过就不再塞第二份（换联系人也不重复） */
+      if (impOwner === 'me' && S.stickers.some(x => (x.owner || 'me') === 'me' && x.fp === fp)) { dupN++; continue; }
+      const assetId = await saveAsset(blob);
       const impCid = (S.ui.panel === 'emoji' && S.chatId) ? S.chatId : (S.ui.stickerChatId || S.chatId);
-      const st = { id: uid(), assetId, ts: Date.now() + ok, owner: impOwner, chatId: impCid, anim: !!isAnim };
+      const st = { id: uid(), assetId, fp: fp, ts: Date.now() + ok, owner: impOwner,
+                   chatId: impOwner === 'me' ? null : impCid, anim: !!isAnim };
       await dbPut('stickers', st);
       S.stickers.push(st);
       if (isAnim) anim++;
@@ -6304,9 +6349,11 @@ async function importStickerFiles(files) {
     if (anim) msg += '（动图 ' + anim + ' 张，已自动压缩）';
     if (saved > 4096) msg += '，省了 ' + fmtSize(saved);
     if (big) msg += '；' + big + ' 张超过 12MB 跳过';
+    if (dupN) msg += '；' + dupN + ' 张已经有了，没重复存';
     if (many) msg += '；一次最多 60 张';
     toast(msg, 2600);
-  } else toast(big ? '动图太大了，请换 12MB 以内的' : '导入失败，请换张图片试试');
+  } else if (dupN) toast('这 ' + dupN + ' 张已经在「我的表情」里了');
+  else toast(big ? '动图太大了，请换 12MB 以内的' : '导入失败，请换张图片试试');
 }
 /* 动态图压缩：GIF / 动态 WebP → 缩小到 240、最多 40 帧、216 色，重新编码成 GIF */
 let _omgP = null;
@@ -6448,9 +6495,22 @@ function fmtSize(n) {
   if (n < 1024 * 1024) return Math.round(n / 1024) + 'KB';
   return (n / 1024 / 1024).toFixed(1) + 'MB';
 }
+/* 表情内容指纹：同一张图导两次能认出来，避免每个联系人都重复存一份 */
+async function blobFp(b) {
+  try {
+    const buf = await b.slice(0, 4096).arrayBuffer();
+    const u = new Uint8Array(buf);
+    let h = 2166136261;
+    for (let i = 0; i < u.length; i++) { h ^= u[i]; h = Math.imul(h, 16777619); }
+    return b.size.toString(36) + '-' + (h >>> 0).toString(36);
+  } catch (e) { return b.size.toString(36); }
+}
 function stickersOf(owner, chatId) {
+  const o = owner || 'me';
+  /* 我的表情就是我的：全局一份，导入一次所有联系人都能用，不会每个会话各存一份 */
+  if (o === 'me') return S.stickers.filter(s => (s.owner || 'me') === 'me');
   const cid = chatId || S.ui.stickerChatId || S.chatId;
-  return S.stickers.filter(s => (s.owner || 'me') === owner && (!cid || s.chatId === cid));
+  return S.stickers.filter(s => (s.owner || 'me') === o && (!cid || s.chatId === cid));
 }
 /* 三组各用各的：我的 / TA 的 / 共同的。
    我发的时候只能从「我的 + 共同」里挑，TA 自动发只能用「TA 的 + 共同」——三组互不串用。 */
