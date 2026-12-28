@@ -3475,7 +3475,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v163';
+const APP_VER = 'v164';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3870,15 +3870,12 @@ function msgAvatarOf(m) {
     if (c && c.avatar) return c.avatar;
   }
   const cc = currentChat();
-  if (cc && cc.type === 'group' && cc.members && cc.members.length) {
-    const f = m.memberName ? cc.members.find(x => x && x.name === m.memberName) : null;
+  if (cc && cc.type === 'group' && cc.members && cc.members.length && m.memberName) {
+    const f = cc.members.find(x => x && x.name === m.memberName);
     if (f && f.avatar) return f.avatar;
-    if (!m.memberName) {
-      const g = cc.members.find(x => x && x.avatar);
-      if (g) return g.avatar;
-    }
   }
-  return s.taAvatar || null;
+  /* 认不出是谁就不套任何人的头像，交给首字渐变，绝不借用别人的脸 */
+  return null;
 }
 function groupMemberPick(chat) {
   if (!chat || chat.type !== 'group' || !chat.members || !chat.members.length) return null;
@@ -3890,14 +3887,15 @@ function msgNode(m) {
   wrap.className = 'msg ' + (m.side === 'me' ? 'me' : 'ta');
   wrap.dataset.id = m.id;
   const avAsset = msgAvatarOf(m);
-  const avLetter = m.side === 'me' ? (s.myName || '我') : (m.memberName || s.taName || 'TA');
+  const _memName = (m.side === 'me') ? '' : (m.memberName || (m.memberId ? (((S.chats || []).find(x => x && x.id === m.memberId) || {}).name || '') : ''));
+  const avLetter = m.side === 'me' ? (s.myName || '我') : (_memName || s.taName || 'TA');
   if (m.kind === 'pat') {
     wrap.className = 'msg pat';
     wrap.innerHTML = '<div class="pat-line">' + esc(m.text) + '</div>';
     return wrap;
   }
   let inner = '';
-  let nameHTML = (m.side === 'ta' && m.memberName) ? '<div class="msg-name">' + esc(m.memberName) + '</div>' : '';
+  let nameHTML = (m.side === 'ta' && _memName) ? '<div class="msg-name">' + esc(_memName) + '</div>' : '';
   const qc = currentChat();
   const qline = m.quote ? '<div class="msg-q qjump" data-qid="' + esc(m.quote.id || '') + '">' + svg('reply', 'xs') +
     '<span class="qname">' + esc(m.quote.name || (m.side === 'me' ? '对方' : (m.memberName || chatRemark(qc)))) + '：</span>' +
@@ -3954,7 +3952,7 @@ let chatWin = CHAT_WINDOW;
 async function loadAllMessagesThisChat() {
   const all = await dbAll('messages');
   all.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
-  S.messages = all.filter(function (m) { return !m.chatId || m.chatId === S.chatId; });
+  S.messages = all.filter(function (m) { return m.chatId === S.chatId; });
   S._more = false;
   await preloadAssets();
   return S.messages.length;
@@ -4202,7 +4200,7 @@ async function loadRecentMessages(n) {
       const cur = e.target.result;
       if (!cur) return res();
       const v = cur.value;
-      if (!v.chatId || v.chatId === S.chatId) out.push(v);
+      if (v.chatId === S.chatId) out.push(v);
       if (out.length >= n) return res();
       cur.continue();
     };
@@ -4393,16 +4391,39 @@ async function cleanBuiltinSeed() {
   } catch (e) { }
 }
 /* 老数据里没有归属人的字卡/分组：认领到对应会话，别再让所有人共用同一批 */
+/* 没有归属、或者归属指向已删会话的字卡：绝不偷偷塞给某个联系人（那就是串用），
+   只在只有一个人时直接归他；多个人时留空等他手动分配 */
 async function claimOrphanCards() {
   const ids = (S.chats || []).map(c => c.id);
-  const first = (S.chatId && ids.indexOf(S.chatId) >= 0) ? S.chatId : (ids[0] || null);
-  if (!first) return;
+  const singles = (S.chats || []).filter(c => c.type !== 'group');
+  const only = singles.length === 1 ? singles[0].id : null;
   for (const c of (S.allCards || [])) {
-    if (!c.chatId || ids.indexOf(c.chatId) < 0) { c.chatId = first; try { await dbPut('cards', c); } catch (e) { } }
+    const bad = !c.chatId || ids.indexOf(c.chatId) < 0;
+    if (!bad) continue;
+    if (only) { c.chatId = only; }
+    else { if (c.chatId) { c.chatId = ''; } }
+    try { await dbPut('cards', c); } catch (e) { }
   }
   for (const g of (S.allGroups || [])) {
-    if (!g.chatId || ids.indexOf(g.chatId) < 0) { g.chatId = first; try { await dbPut('groups', g); } catch (e) { } }
+    const bad = !g.chatId || ids.indexOf(g.chatId) < 0;
+    if (!bad) continue;
+    if (only) { g.chatId = only; }
+    else { if (g.chatId) { g.chatId = ''; } }
+    try { await dbPut('groups', g); } catch (e) { }
   }
+}
+/* 字卡库里「还没分给谁」的那堆卡 */
+function orphanCards() { return (S.allCards || []).filter(function (c) { return !c.chatId; }); }
+async function adoptOrphanCards() {
+  const cid = cardChatId();
+  if (!cid) return toast('先建一个联系人');
+  const list = orphanCards();
+  if (!list.length) return toast('没有待归位的字卡');
+  for (const c of list) { c.chatId = cid; try { await dbPut('cards', c); } catch (e) { } }
+  for (const g of (S.allGroups || [])) { if (!g.chatId) { g.chatId = cid; try { await dbPut('groups', g); } catch (e) { } } }
+  await ensureCardLibs();
+  renderCardLib(); renderCardsPage();
+  toast('已把 ' + list.length + ' 张分给「' + ((S.chats.find(x => x.id === cid) || {}).name || 'TA') + '」');
 }
 async function ensureCardLibs() {
   S.cards = S.allCards.filter(x => x.chatId === S.chatId);
@@ -4504,12 +4525,16 @@ async function svSyncTimingToChat() {
   S.settings.svTimeFixed = true;
   try { await persistSettings(); } catch (e) { }
 }
-function randomDelayMs(chat) {
+function randomDelayMs(chat, mem) {
   let src = S.settings;
-  if (chat && chat.type === 'group' && chat.members && chat.members.length) {
-    const mem = chat.members[Math.floor(Math.random() * chat.members.length)];
+  if (mem && mem.chatId) {
+    /* 群里谁回就用谁自己的回复时间，别用群的平均值 */
     const mChat = S.chats.find(x => x.id === mem.chatId);
     if (mChat) src = mChat;
+  } else if (chat && chat.type === 'group' && chat.members && chat.members.length) {
+    const anyMem = chat.members[Math.floor(Math.random() * chat.members.length)];
+    const mChat2 = S.chats.find(x => x.id === anyMem.chatId);
+    if (mChat2) src = mChat2;
   }
   const minS = Math.max(1, Number(src.fastestSec) || 3);
   const maxS = Math.max(minS + 1, Number(src.slowestSec) || Math.round((Number(src.slowestMin) || 2) * 60));
@@ -4517,11 +4542,13 @@ function randomDelayMs(chat) {
   const t = Math.pow(Math.random(), 1.7); // 偏向更快的一侧
   return Math.round(min + (max - min) * t);
 }
-function pickReply(chat) {
+function pickReply(chat, memberId) {
   chat = chat || currentChat();
   let pool = [], member = null;
   if (chat && chat.type === 'group' && chat.members && chat.members.length) {
-    member = chat.members[Math.floor(Math.random() * chat.members.length)];
+    /* 指定了谁回，就只用这个人的卡，绝不换人 */
+    if (memberId) member = chat.members.find(m => m && m.chatId === memberId) || null;
+    if (!member) member = chat.members[Math.floor(Math.random() * chat.members.length)];
     /* 各用各的：只拿这个成员自己的聊天字卡，他一张都没配就走兜底句，不借别人的 */
     pool = S.allCards.filter(c => c.chatId === member.chatId).filter(isReplyCard);
   } else {
@@ -4549,13 +4576,16 @@ function scheduleReply() {
   S.replyDebt = Math.max(0, Number(S.replyDebt) || 0) + n;
   S.replyDone = Math.max(0, Number(S.replyDone) || 0);
   const chatId = S.chatId;
+  const chatNow = currentChat();
   let acc = 0;
   for (let i = 0; i < n; i++) {
-    acc += randomDelayMs(currentChat());
+    /* 这条由谁回先定死：时间按他的、字卡也按他的 */
+    const mem = groupMemberPick(chatNow);
+    acc += randomDelayMs(chatNow, mem);
     const startTypingAt = Math.max(80, acc - 2200);
     const t1 = setTimeout(() => { S.typing++; updateTyping(); }, startTypingAt);
     const t2 = setTimeout(() => {
-      deliverReply(chatId);
+      deliverReply(chatId, 0, mem && mem.chatId);
       S.typing = Math.max(0, S.typing - 1);
       updateTyping();
     }, acc);
@@ -4563,13 +4593,15 @@ function scheduleReply() {
   }
   S.typing = 0; renderNav();
 }
-async function deliverReply(chatId, depth) {
+async function deliverReply(chatId, depth, memberId) {
   depth = depth || 0;
   const chat = S.chats.find(c => c.id === (chatId || S.chatId)) || currentChat();
   if (!chat) return;
-  const r = pickReply(chat);
-  /* 各用各的：TA 只从「TA 的 + 共同」里挑 */
-  const taSt = stickersForTa(chat.id);
+  const r = pickReply(chat, memberId);
+  /* 各用各的：群里谁回就用谁的表情池，没有才用群自己的 */
+  const _stCid = (r.member && r.member.chatId) ? r.member.chatId : chat.id;
+  let taSt = stickersForTa(_stCid);
+  if (!taSt.length && _stCid !== chat.id) taSt = stickersForTa(chat.id);
   let m, tplTa = null;
   let countsAsReply = true;
   const patRate = (S.settings.patRate == null ? 5 : Number(S.settings.patRate));
@@ -4585,7 +4617,7 @@ async function deliverReply(chatId, depth) {
     }
     openCall({ dir: 'in', chatId: chat.id, peerId: _pid });
     /* 电话只是额外动作，这条回复不能被吞掉，1.6 秒后补回来 */
-    setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1600);
+    setTimeout(function () { try { deliverReply(chat.id, depth + 1, memberId); } catch (e) { } }, 1600);
     return;
   }
   const _patMem = groupMemberPick(chat);
@@ -4609,11 +4641,13 @@ async function deliverReply(chatId, depth) {
     countsAsReply = false;         /* 问卷是动作，不抵掉一条回复 */
     r.text = '[问卷]';
   } else if (r.kind === 'card' && Math.random() * 100 < joinRate) {
-    const c2 = currentChat();
-    const gid = (chat && chat.replyGroup) || 'all';
-    let pool = (chat ? S.allCards.filter(c => c.chatId === chat.id) : S.cards.slice()).filter(isReplyCard);
+    const _own = (r.member && r.member.chatId) ? r.member.chatId : null;
+    const _ownChat = _own ? (S.chats.find(x => x.id === _own) || null) : null;
+    const gid = (_ownChat && _ownChat.replyGroup) || (chat && chat.replyGroup) || 'all';
+    const _base = _own ? S.allCards.filter(c => c.chatId === _own) : (chat ? S.allCards.filter(c => c.chatId === chat.id) : S.cards.slice());
+    let pool = _base.filter(isReplyCard);
     pool = pool.filter(c => gid === 'all' || c.groupId === gid);
-    if (!pool.length) pool = (chat ? S.allCards.filter(c => c.chatId === chat.id) : S.cards.slice()).filter(isReplyCard);
+    if (!pool.length) pool = _base.filter(isReplyCard);
     const picked = [];
     const copy = pool.slice();
     while (copy.length && picked.length < joinCount) {
@@ -4653,7 +4687,7 @@ async function deliverReply(chatId, depth) {
     S.replyDone = (Number(S.replyDone) || 0) + 1;
   } else if (depth < 3) {
     /* 红包 / 问卷 / 拍一拍都不算回复：欠你的那条隔一会儿补回来 */
-    setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1500 + Math.random() * 1500);
+    setTimeout(function () { try { deliverReply(chat.id, depth + 1, memberId); } catch (e) { } }, 1500 + Math.random() * 1500);
   }
   const mcEl = document.getElementById('miniChat');
   const miniOpen = !!(mcEl && mcEl.classList.contains('show'));
@@ -5817,7 +5851,7 @@ async function handleMenu(act) {
     if (ok) {
       clearReplyTimers();
       const all = await dbAll('messages');
-      for (const m of all) if (!m.chatId || m.chatId === S.chatId) await dbDel('messages', m.id);
+      for (const m of all) if (m.chatId === S.chatId) await dbDel('messages', m.id);
       S.messages = [];
       if (c) { c.lastText = ''; c.ts = 0; c.unread = 0; await dbPut('chats', c); }
       renderChatAll();
@@ -6020,6 +6054,8 @@ function renderCardLib() {
   const chatName = esc(c.name || 'TA');
   $('#libBody').innerHTML =
     chips +
+    (orphanCards().length ? ('<div class="list-note" style="padding:8px 14px 0;color:#b26a00">有 ' + orphanCards().length + ' 张字卡还没分给谁，谁都不会用它们。' +
+      '<button class="chip" id="libAdopt" style="margin-left:8px">分给「' + chatName + '」</button></div>') : '') +
     '<div class="list-note" style="padding:8px 14px 0">' +
       (total ? ('每人的字卡各存一份：现在看的是「' + chatName + '」的题库，只有他能用这些字卡回你。')
              : ('「' + chatName + '」还没有自己的字卡，加几张或导入一份，否则他只能用内置的 5 句默认话术回你。')) + '</div>' +
@@ -6045,6 +6081,7 @@ function renderCardLib() {
   $$('#libBody [data-k]').forEach(b => {
     b.onclick = () => { S.ui.cardKind = b.dataset.k; S.ui.cardGroup = 'all'; S.ui.cardPick = false; S.ui.cardSel = []; renderCardsPage(); openPage('pageCards'); };
   });
+  if ($('#libAdopt')) $('#libAdopt').onclick = function () { adoptOrphanCards(); };
   $('#libExp').onclick = exportCardsJSON;
   $('#libImp').onclick = () => {
     S.ui.cardKind = 'chat';
@@ -8669,9 +8706,22 @@ function feedAvHTML(side) {
   return '<div class="mo-ava" style="background:' + (has ? 'transparent' : avaGrad(nm)) + '">' + avatarInner(av, nm) + '</div>';
 }
 function igHash(str) { let h = 0; const t = String(str || 'x'); for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) >>> 0; return h; }
-function igAvaHTML(av, nm, cls) {
+function igAvaHTML(av, nm, cls, cuser) {
   const has = av && ASSET_URLS.get(av);
-  return '<div class="' + cls + '" style="background:' + (has ? 'transparent' : avaGrad(nm)) + '">' + avatarInner(av, nm) + '</div>';
+  return '<div class="' + cls + '"' + (cuser ? ' data-cuser="' + esc(String(cuser)) + '"' : '') +
+    ' style="' + (cuser ? 'cursor:pointer;' : '') + 'background:' + (has ? 'transparent' : avaGrad(nm)) + '">' + avatarInner(av, nm) + '</div>';
+}
+/* 认人：先当会话，再在各群成员里找 */
+function personOf(id) {
+  if (!id) return null;
+  const c = (S.chats || []).find(x => x && x.id === id);
+  if (c) return c;
+  for (const g of (S.chats || [])) {
+    if (g && g.type === 'group' && Array.isArray(g.members)) {
+      for (const m of g.members) if (m && m.chatId === id) return { id: id, name: m.name, avatar: m.avatar || null, status: '', memberOf: g.id };
+    }
+  }
+  return null;
 }
 function igStat(n, label, key) {
   return '<button class="ig-stat"' + (key ? ' data-stat="' + key + '"' : '') + '><b>' + n + '</b><span>' + label + '</span></button>';
@@ -9142,7 +9192,7 @@ function renderPostPage(pid) {
     const cid = c.id || ('c' + (c.ts || 0));
     const toName = c.to && c.to.name ? c.to.name : (isRep ? (isMe ? (S.settings.taName || 'TA') : (S.settings.myName || '我')) : '');
     return '<div class="xp-c' + (isRep ? ' rep' : '') + '" data-cid="' + cid + '">' +
-      igAvaHTML(av, nm, 'xp-cava') +
+      igAvaHTML(av, nm, 'xp-cava', isMe ? '' : (c.by || '')) +
       '<div class="xp-cbody"><div class="xp-cmeta"><b>' + esc(nm) + '</b><span>@' + esc(isMe ? (S.settings.wxid || '') : taHandle(p)) + ' · ' + listTime(c.ts) + '</span>' +
       '</div>' +
       '<div class="xp-ctx">' + (toName ? '<span class="xp-cre">回复 @' + esc(toName) + '：</span>' : '') + esc(c.text || '') + '</div>' +
@@ -9208,6 +9258,13 @@ function renderPostPage(pid) {
       await saveFeed(); renderFeed(); renderDiscover(); backAllPages(); toast('已删除这条动态');
     }
   };
+  $$('#postBody .xp-cava[data-cuser]').forEach(function (el) {
+    el.onclick = function (e) {
+      e.stopPropagation();
+      const who = el.dataset.cuser;
+      if (who && personOf(who)) openUserPage(who);
+    };
+  });
   $$('#postBody [data-cr]').forEach(function (el) {
     el.onclick = function (e) {
       e.stopPropagation();
@@ -9271,7 +9328,7 @@ function openUserPage(cid) {
 function renderUser(cid) {
   const body = $('#userBody');
   if (!body) return;
-  const c = (S.chats || []).find(x => x.id === cid);
+  const c = personOf(cid);
   if (!c) return;
   const posts = postsOfChat(cid).sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const h = igHash(c.name || cid);
@@ -9309,7 +9366,7 @@ function renderUser(cid) {
   };
   if ($('#urMsg')) $('#urMsg').onclick = function () {
     backAllPages();
-    openChat(cid);
+    openChat(c && c.memberOf ? c.memberOf : cid);
   };
   bindPostList($('#userBody'), function () { renderUser(cid); });
 }
@@ -10738,7 +10795,7 @@ async function jumpToMessage(id) {
   backAllPages();
   await openChat();                       /* 平时只读最近 60 条，够快 */
   await new Promise(function (r) { setTimeout(r, 120); });
-  S.messages = all.filter(function (m) { return !m.chatId || m.chatId === S.chatId; });
+  S.messages = all.filter(function (m) { return m.chatId === S.chatId; });
   S._more = false;
   await preloadAssets();
   const list = S.messages.filter(function (m) { return HIDE_KINDS.indexOf(m.kind) < 0; });
