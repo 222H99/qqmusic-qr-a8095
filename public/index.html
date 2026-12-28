@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v152';
+const APP_VER = 'v153';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4527,7 +4527,7 @@ async function deliverReply(chatId, depth) {
   const pct = k => Math.random() * 100 < (S.settings[k] == null ? 5 : Number(S.settings[k]));
   const RED_AMT = [5.2, 6.66, 8.88, 9.99, 13.14, 20, 52, 66.6, 88.88, 131.4, 200, 520];
   if (pct('callRate') && !Call.on) {
-    openCall({ dir: 'in' });
+    openCall({ dir: 'in', chatId: chat.id });
     /* 电话只是额外动作，这条回复不能被吞掉，1.6 秒后补回来 */
     setTimeout(function () { try { deliverReply(chat.id, depth + 1); } catch (e) { } }, 1600);
     return;
@@ -4652,8 +4652,10 @@ function fmtDur(sec) {
   return m ? (m + '′' + String(r).padStart(2, '0') + '″') : (r + '″');
 }
 function callTarget() {
-  const c = currentChat();
-  return { name: c ? c.name : (S.settings.taName || 'TA'), avatar: c ? c.avatar : (S.settings.taAvatar || null) };
+  const list = S.chats || [];
+  const c = list.find(x => x && x.id === (Call.chatId || S.chatId)) || currentChat();
+  return { name: c ? c.name : (S.settings.taName || 'TA'), avatar: c ? c.avatar : (S.settings.taAvatar || null),
+           id: c ? c.id : null, chat: c || null };
 }
 function setCallBtns(list) {
   const b = $('#callBtns'); if (!b) return;
@@ -4708,10 +4710,11 @@ async function callEnd(missed) {
     window.__pwaReloadPending = false;
     setTimeout(function () { try { pwaHardReload('call-end'); } catch (e) { } }, 1400);
   }
-  const c = currentChat(); if (!c) return;
+  const c = (S.chats || []).find(x => x && x.id === Call.chatId) || currentChat(); if (!c) return;
   const m = { id: uid(), ts: Date.now(), side: dir === 'in' ? 'ta' : 'me', kind: 'call', chatId: c.id, dur, missed: !!missed };
   await dbPut('messages', m);
-  S.messages.push(m); appendMessageNode(m, true);
+  /* 只有还停在这场通话的会话页上才往页面里插，切去别的会话就把记录留在库里 */
+  if (S.chatId === c.id) { S.messages.push(m); appendMessageNode(m, true); }
   await touchChat(m);
   toast(missed ? '已取消 / 未接听' : '通话结束 · ' + fmtDur(dur));
 }
@@ -4719,12 +4722,15 @@ function callAct(a) {
   if (a === 'answer') return callConnect();
   if (a === 'hangup') return callEnd(!Call.connected);
 }
-function openCall({ dir = 'in', restore = null } = {}) {
+function openCall({ dir = 'in', restore = null, chatId = null } = {}) {
   if (!restore && isLockedNow()) return;   /* 锁屏时不弹来电，别把密码页盖住 */
-  if (!currentChat()) return;
-  const _cc = currentChat();
+  /* 已经在通话里的，别的联系人这时候打进来不插队 */
+  if (!restore && Call.on) return;
+  const _cc = (S.chats || []).find(x => x && x.id === (chatId || (restore && restore.chatId) || S.chatId)) ||
+              (chatId ? null : currentChat());
+  if (!_cc) return;
   Call.on = true; Call.dir = dir; Call.connected = false; Call.dur = 0; Call.mini = false; Call.scale = 1; Call.rejected = false;
-  Call.chatId = _cc ? _cc.id : null; Call.connectedAt = 0;
+  Call.chatId = _cc.id; Call.connectedAt = 0;
   const card = $('#callCard');
   card.style.left = '50%'; card.style.top = '50%';
   $('#callOverlay').classList.add('show');
@@ -4781,7 +4787,7 @@ async function callRestore() {
   const c = (S.chats || []).find(function (x) { return x.id === st.chatId; });
   if (!c) { try { localStorage.removeItem(CALL_KEY); } catch (e) { } try { dbDel('kv', 'call_state'); } catch (e) { } return; }
   try { await switchChat(c.id); } catch (e) { }
-  openCall({ dir: st.dir === 'out' ? 'out' : 'in', restore: st });
+  openCall({ dir: st.dir === 'out' ? 'out' : 'in', restore: st, chatId: st.chatId });
   if (st.connected) toast('通话已恢复，接着计时');
 }
 function clampCall() {
@@ -6555,7 +6561,7 @@ function renderMorePanel() {
     if (m === 'data') { renderDataPage(); openPage('pageData'); }
     if (m === 'red') sendRed();
     if (m === 'survey') sendSurveyMine();
-    if (m === 'call') { closePanel(); openCall({ dir: 'out' }); }
+    if (m === 'call') { closePanel(); openCall({ dir: 'out', chatId: S.chatId }); }
     if (m === 'pat') pickMyPat();
   });
 }
