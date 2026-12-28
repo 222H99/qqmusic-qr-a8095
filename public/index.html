@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v150';
+const APP_VER = 'v151';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -5147,13 +5147,13 @@ function openSurvey(m) {
     const hadTa = !!svTaAns(m);
     m.a_me = sorted;
     if (m.side === 'me') m.myAnswers = sorted;   /* 旧字段同步一份 */
-    /* 一份问卷只有一个答案：他已经答过的，跟着我这份一起改，别出现两个答案 */
-    if (hadTa) {
-      m.a_ta = cloneJSON(sorted);
-      if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
-    }
+    /* 一份问卷只有一个答案：我这份一交，他那边就定成同一份，不用再等他冒答案 */
+    m.a_ta = cloneJSON(sorted);
+    if (m.side === 'me') { m.answers = m.a_ta; m.answered = true; }
     await dbPut('messages', m);
-    if (hadTa) {
+    /* 他发回来的那份答卷也跟着改，两边永远一样 */
+    const gotReceipt = (S.messages || []).some(r => r && r.receiptOf === m.id);
+    if (gotReceipt) {
       for (const r of S.messages) {
         if (r && r.receiptOf === m.id) {
           r.a_ta = cloneJSON(sorted);
@@ -5162,7 +5162,11 @@ function openSurvey(m) {
       }
     }
     renderChatAll(true); close();
-    toast(hadTa ? '答案改好了，他那边同步成这份' : '你答完了，等对方来答');
+    toast(hadTa ? '答案改好了，他那边同步成这份' : '答案定好了，他那边同一份');
+    /* 他这份答卷还没发回来的，补一条；本来有的就只改上面的内容 */
+    if (!gotReceipt && !m.receiptOf && !m.receiptSent) {
+      setTimeout(function () { try { svSendReceipt(m); } catch (e) { } }, 700 + Math.random() * 700);
+    }
   };
 }
 
