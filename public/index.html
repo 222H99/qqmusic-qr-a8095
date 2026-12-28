@@ -2188,6 +2188,7 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
         <button class="icon-btn" id="btnAddCardTop"></button>
       </header>
       <div class="page-body" id="cardsBody">
+        <div id="auditBox" style="padding:10px 14px 0"></div>
         <div class="chips" id="cardChatRow"></div>
         <div class="chips" id="groupRow"></div>
         <div class="card-tools" id="cardTools"></div>
@@ -3475,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v170';
+const APP_VER = 'v171';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4468,7 +4469,8 @@ async function cardAudit() {
   });
   const per = chats.map(function (c) { return (c.name || 'TA') + ' ' + cardCountOf(c.id) + ' 张'; });
   S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-20), orphan: orphanCards().length, total: taMsgs.length };
-  renderCardLib();
+  try { persistSettings(); } catch (e) { }
+  paintAuditBox(); renderCardLib();
   toast(bad.length ? ('抓到 ' + bad.length + ' 条用了别人的卡') : '最近 ' + taMsgs.length + ' 条 TA 的话都出自他自己的卡', 2600);
 }
 async function adoptOrphanCards() {
@@ -5961,6 +5963,7 @@ function renderCardsPage() {
   if ($('#cardsName')) $('#cardsName').textContent = kindLabel(kind);
   const cc = currentChat();
   if ($('#cardsSub')) $('#cardsSub').textContent = (cc ? cc.name + ' · ' : '') + all.length + unit;
+  try { paintAuditBox(); } catch (e) { }
 
   const crow = $('#cardChatRow');
   if (crow) {
@@ -6092,6 +6095,30 @@ function cardChatId() {
   return S.chatId || (S.chats[0] || {}).id || null;
 }
 function cardCountOf(cid) { return (S.allCards || []).filter(function (c) { return c.chatId === cid; }).length; }
+function paintAuditBox() {
+  const box = document.getElementById('auditBox');
+  if (!box) return;
+  const a = S.ui.audit;
+  const btn = '<button class="chip" id="auditRun" style="height:30px">' + (a ? '重新体检' : '字卡体检') + '</button>';
+  let body = '';
+  if (a) {
+    const okAll = !a.bad.length;
+    body = '<div class="list-note" style="margin-top:8px;color:' + (okAll ? '#2b8a3e' : '#c0392b') + '">' +
+      (okAll ? ('最近 ' + a.total + ' 条他发的话，全部出自他自己的卡 ✓') :
+        ('发现 ' + a.bad.length + ' 条「用了别人的卡」：') +
+        a.bad.map(function (b) {
+          return '<br>· <b>' + esc(b.who) + '</b> 说了「' + esc(b.text) + '」→ 这句在 <b>' +
+            (b.from || []).map(function (o) { return esc((o.from || []).map(nameOf2).filter(Boolean).join('/')); }).join('、') +
+            '</b> 的卡里';
+        }).join('')) +
+      '<br><span style="color:#6F757E">' + a.per.join(' · ') + (a.orphan ? (' · 没归谁 ' + a.orphan + ' 张') : '') + '</span></div>';
+  }
+  box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + btn +
+    '<span style="font-size:12px;color:#8A9099">查出 TA 说过的话是不是他自己的卡</span></div>' + body;
+  const run = document.getElementById('auditRun');
+  if (run) run.onclick = function () { cardAudit(); };
+}
+function nameOf2(id) { const c = (S.chats || []).find(function (x) { return x.id === id; }); return c ? (c.name || 'TA') : ''; }
 function renderCardLib() {
   const cid = cardChatId();
   const c = S.chats.find(function (x) { return x.id === cid; }) || {};
