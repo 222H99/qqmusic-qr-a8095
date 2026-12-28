@@ -380,8 +380,24 @@ body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
 }
 .bar-cam .ico{width:18px;height:18px}
 .bar-cam:active{transform:scale(.94)}
-.bar-ico{width:28px;height:34px;display:flex;align-items:center;justify-content:center;color:#8A9099;background:none;border:0;flex:0 0 auto}
+.bar-ico{width:36px;height:36px;display:flex;align-items:center;justify-content:center;color:#8A9099;
+  background:rgba(255,255,255,.88);border:0;border-radius:50%;flex:0 0 36px;
+  box-shadow:0 1px 2px rgba(0,0,0,.05);
+  -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%)}
 .bar-ico .ico{width:20px;height:20px}
+/* 微信那种排布：左两个圆钮 → 输入框 → 右边圆钮 / 圆形发送 */
+#btnEmoji{order:1}
+#btnCam{order:2}
+.input-wrap{order:3}
+#btnCardTab{order:4}
+#btnPlus{order:5}
+#btnSend{order:6}
+.inputbar{align-items:center;gap:8px}
+.chatdetail .bar-cam,#vChat .bar-cam{width:36px;height:36px;flex:0 0 36px;background:rgba(255,255,255,.88);border:0;box-shadow:0 1px 2px rgba(0,0,0,.05);color:#8A9099}
+[data-skin="night"] .chatdetail .bar-cam,[data-skin="night"] #vChat .bar-cam{background:rgba(255,255,255,.10)}
+.chatdetail .input-wrap,#vChat .input-wrap{height:36px;min-height:36px;border-radius:18px;padding:0 15px;background:rgba(0,0,0,.045);border:0}
+[data-skin="night"] .bar-ico{background:rgba(255,255,255,.10);border-color:rgba(255,255,255,.10)}
+[data-skin="night"] .chatdetail .input-wrap,[data-skin="night"] #vChat .input-wrap{background:rgba(255,255,255,.09)}
 [data-skin="night"] .input-wrap,[data-skin="night"] .bar-cam{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.08)}
 [data-skin="night"] .bar-ico{color:#9BA3AF}
 #input{
@@ -391,12 +407,13 @@ body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
 }
 #input::placeholder{color:#b9b9b9}
 .send-btn{
-  height:34px;padding:0 15px;border-radius:17px;background:var(--accent);color:#fff;
-  font-size:14px;font-weight:600;display:none;flex:0 0 auto;
-  box-shadow:0 1px 2px rgba(0,0,0,.08);
+  width:36px;height:36px;padding:0;border-radius:50%;background:#3E8BFF;color:#fff;
+  font-size:14px;font-weight:600;display:none;flex:0 0 36px;align-items:center;justify-content:center;
+  box-shadow:0 2px 6px rgba(62,139,255,.32);border:0;
 }
+.send-btn .ico{width:19px;height:19px}
 .send-btn:active{transform:scale(.96)}
-.inputbar.has-text .send-btn{display:block}
+.inputbar.has-text .send-btn{display:flex}
 .inputbar.has-text #btnPlus{display:none}
 
 /* ============ 面板 ============ */
@@ -2166,7 +2183,7 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
         <button class="bar-ico" id="btnEmoji" aria-label="表情"></button>
         <button class="bar-ico" id="btnCardTab" aria-label="字卡"></button>
         <button class="bar-ico" id="btnPlus" aria-label="更多"></button>
-        <button class="send-btn" id="btnSend">发送</button>
+        <button class="send-btn" id="btnSend" aria-label="发送"></button>
       </div>
     </section>
 
@@ -3474,7 +3491,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v144';
+const APP_VER = 'v145';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3519,6 +3536,7 @@ const ICON = {
   more: '<circle cx="5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.7" fill="currentColor" stroke="none"/>',
   emoji: '<circle cx="12" cy="12" r="9"/><path d="M8.4 14.3c.85 1.25 2.05 1.95 3.6 1.95s2.75-.7 3.6-1.95"/><circle cx="9.1" cy="9.7" r=".95" fill="currentColor" stroke="none"/><circle cx="14.9" cy="9.7" r=".95" fill="currentColor" stroke="none"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
+  send: '<path d="M4.6 11.4l14.6-6.7-6.2 15.1-2.6-6.1z"/><path d="M13 12.5l6.2-7.8"/>',
   card: '<rect x="3" y="5.2" width="18" height="13.6" rx="2.6"/><path d="M6.8 9.6h7.4M6.8 13.4h10.4M6.8 16.2h5"/><path d="M17.4 9.6h.2"/>',
   image: '<rect x="3" y="4.6" width="18" height="14.8" rx="2.6"/><circle cx="8.4" cy="9.6" r="1.5"/><path d="M4.4 17.2l4.6-4.3 3.2 2.9 2.9-2.6 4.4 4"/>',
   trash: '<path d="M4.5 7h15M9.4 7V4.8h5.2V7M6.4 7l.9 12.2h9.4L17.6 7"/><path d="M10.2 10.6v5.4M13.8 10.6v5.4"/>',
@@ -7369,6 +7387,7 @@ function bindUI() {
   $('#btnSearchChat').innerHTML = svg('search', 'xs') + '<span>搜索</span>';
   $('#btnSearchContacts').innerHTML = svg('search', 'xs') + '<span>搜索</span>';
   $('#btnCam').innerHTML = svg('camera');
+  $('#btnSend').innerHTML = svg('send', 'sm');
   $('#btnEmoji').innerHTML = svg('emoji');
   $('#btnCardTab').innerHTML = svg('card');
   $('#btnPlus').innerHTML = svg('plus');
