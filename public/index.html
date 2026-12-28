@@ -362,26 +362,26 @@ body.is-scroll .page-body,body.is-scroll .page-body *,body.is-scroll .msgs,body.
 #msgs.hasbg, .chatdetail .msgs.hasbg{background-color:transparent !important}
 .inputbar{
   flex:0 0 auto;background:var(--bar-bg);border-top:.5px solid var(--line);
-  padding:6px 9px calc(6px + var(--safe-b));
-  display:flex;align-items:flex-end;gap:7px;position:relative;z-index:7;
+  padding:2px 9px calc(2px + var(--safe-b));
+  display:flex;align-items:center;gap:6px;position:relative;z-index:7;
 }
 /* 键盘弹起时安全区已经被键盘占掉，再留就是一条空缝（以前输入栏浮在键盘上方老高一截就是这个） */
-body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
+body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:2px}
 .input-wrap{
-  flex:1;min-height:34px;max-height:96px;overflow:hidden;
-  background:rgba(120,125,135,.15);border-radius:17px;padding:6px 13px;display:flex;align-items:center;
+  flex:1;min-height:36px;max-height:98px;overflow:hidden;
+  background:rgba(120,125,135,.15);border-radius:18px;padding:6px 14px;display:flex;align-items:center;
   border:.5px solid rgba(255,255,255,.6);
   -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
 }
 .bar-cam{
-  width:34px;height:34px;flex:0 0 34px;border-radius:50%;border:.5px solid rgba(255,255,255,.6);
+  width:36px;height:36px;flex:0 0 36px;border-radius:50%;border:.5px solid rgba(255,255,255,.6);
   background:rgba(120,125,135,.15);color:var(--text);display:flex;align-items:center;justify-content:center;
   -webkit-backdrop-filter:blur(16px) saturate(170%);backdrop-filter:blur(16px) saturate(170%);
 }
-.bar-cam .ico{width:18px;height:18px}
+.bar-cam .ico{width:20px;height:20px}
 .bar-cam:active{transform:scale(.94)}
-.bar-ico{width:28px;height:34px;display:flex;align-items:center;justify-content:center;color:#8A9099;background:none;border:0;flex:0 0 auto}
-.bar-ico .ico{width:20px;height:20px}
+.bar-ico{width:30px;height:36px;display:flex;align-items:center;justify-content:center;color:#8A9099;background:none;border:0;flex:0 0 auto}
+.bar-ico .ico{width:22px;height:22px}
 [data-skin="night"] .input-wrap,[data-skin="night"] .bar-cam{background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.08)}
 [data-skin="night"] .bar-ico{color:#9BA3AF}
 #input{
@@ -391,8 +391,8 @@ body.kb-on .inputbar, body.kb-on .chatdetail .inputbar{padding-bottom:6px}
 }
 #input::placeholder{color:#b9b9b9}
 .send-btn{
-  height:34px;padding:0 15px;border-radius:17px;background:var(--accent);color:#fff;
-  font-size:14px;font-weight:600;display:none;flex:0 0 auto;
+  height:36px;padding:0 15px;border-radius:18px;background:var(--accent);color:#fff;
+  font-size:15px;font-weight:600;display:none;flex:0 0 auto;
   box-shadow:0 1px 2px rgba(0,0,0,.08);
 }
 .send-btn:active{transform:scale(.96)}
@@ -3474,7 +3474,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v146';
+const APP_VER = 'v147';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
