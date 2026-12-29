@@ -3479,7 +3479,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v181';
+const APP_VER = 'v182';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9304,7 +9304,11 @@ function bindPostKb() {
     const kb = (h > 60 && phH > h + 24) ? h : 0;
     document.documentElement.style.setProperty('--kb-h', kb + 'px');
     document.body.classList.toggle('kb-on', !!kb);
-    if (kb) { try { const b = document.getElementById('postBody'); if (b) b.scrollTop = b.scrollTop + 1; } catch (e) { } }
+    if (kb) {
+      setTimeout(function () {
+        try { const b = document.getElementById('postBody'); if (b) b.scrollTop = b.scrollHeight; } catch (e) { }
+      }, 60);
+    }
   };
   vv.addEventListener('resize', apply);
   vv.addEventListener('scroll', apply);
