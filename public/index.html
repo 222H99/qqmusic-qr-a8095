@@ -1123,9 +1123,10 @@ body[data-ink-on] .xs{color:var(--ink-2,#8A9099) !important}
 .xp-empty{padding:22px 16px;font-size:13px;color:#9AA0A8;text-align:center}
 .xp-input{position:absolute;left:0;right:0;bottom:var(--kb-h,0px);padding:0;
   background:transparent;z-index:96;transform:translateY(120%);transition:transform .2s ease}
-.xp-inbar{display:flex;align-items:center;gap:8px;padding:9px 12px max(calc(var(--safe-b) - var(--kb-h,0px)), 0px);
+.xp-inbar{display:flex;align-items:center;gap:8px;padding:9px 12px calc(9px + var(--safe-b));
   background:transparent;backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);
   border-top:.5px solid rgba(0,0,0,.06)}
+body.kb-on .xp-inbar{padding-bottom:8px}
 #pagePost.show ~ #xpInput,#pagePost.show .xp-input{transform:none}
 /* 帖子页：给输入条留出底部空间，内容区在输入条上方结束，页面背景仍铺满（不会露出别的页） */
 #pagePost{padding-bottom:calc(var(--kb-h, 0px) + 52px)}
@@ -3480,7 +3481,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v185';
+const APP_VER = 'v186';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9301,15 +9302,17 @@ function bindPostKb() {
     const el = document.getElementById('xpInput');
     if (!el) return;
     const h = Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0));
+    const up = h > 60;
+    /* 页面自身是否已经跟着键盘收缩：缩了就贴页面底，没缩才按键盘高度把输入条顶上去 */
     const ph = document.querySelector('.phone');
     const phH = ph ? ph.getBoundingClientRect().height : window.innerHeight;
-    const kb = (h > 60 && phH > h + 24) ? h : 0;
+    const kb = (up && phH > h + 24) ? h : 0;
+    document.body.classList.toggle('kb-on', up);
     document.documentElement.style.setProperty('--kb-h', kb + 'px');
-    document.body.classList.toggle('kb-on', !!kb);
-    if (kb) {
+    if (up) {
       setTimeout(function () {
         try { const b = document.getElementById('postBody'); if (b) b.scrollTop = b.scrollHeight; } catch (e) { }
-      }, 60);
+      }, 80);
     }
   };
   vv.addEventListener('resize', apply);
