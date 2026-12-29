@@ -3476,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v175';
+const APP_VER = 'v176';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9462,7 +9462,11 @@ async function sendPostComment() {
   const span = Math.max(1, cfg.cmtSlowSec - cfg.cmtFastSec);
   const wait = (cfg.cmtFastSec + Math.random() * span) * 1000;
   const _pv = (postById(pid) || {}).vis;   /* 仅某人可见的帖子，只让他回 */
-  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: _pv || ((target && target.side !== 'me' && target.by) ? target.by : pickActorId()), at: Date.now() + Math.max(1000, wait) });
+  /* 谁能回我：TA 的帖子只有帖子作者能回；我的帖子谁被我回了就谁来回，公开帖才随机一个人 */
+  const posterBy = p.side === 'ta' ? (p.by || null) : null;
+  const replyBy = _pv || posterBy ||
+    ((target && target.side !== 'me' && target.by) ? target.by : pickActorId());
+  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: replyBy, at: Date.now() + Math.max(1000, wait) });
   await saveFeed();
 }
 /* ---------- 别人的主页（联系人主页） ---------- */
@@ -9676,6 +9680,10 @@ async function flushFeedPending() {
     }
     if (it.type === 'taCmt' || it.type === 'taReply') {
       p.comments = p.comments || [];
+      /* 谁的帖子谁说话：TA 发的帖，只有他自己能评论和回复，别的联系人插不进来说话 */
+      if (p.side === 'ta' && p.by) {
+        if (!it.by || it.by !== p.by) it.by = p.by;
+      }
       if (it.type === 'taCmt' && countTaCmts(p.comments) >= cfg.cmtMax) continue;
       const pool = taTextPool(it.by);
       if (!pool.length) continue;
