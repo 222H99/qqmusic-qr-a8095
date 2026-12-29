@@ -2241,7 +2241,7 @@ body[data-locked="1"] #toast,body[data-locked="1"] #callOverlay{visibility:hidde
     <section class="page" id="pageBeauty">
       <header class="nav">
         <button class="icon-btn" data-back></button>
-        <div class="nav-mid"><div class="nav-name">美化</div><div class="nav-status">只放导入 · 气泡 CSS 与全局美化</div></div>
+        <div class="nav-mid"><div class="nav-name">美化</div><div class="nav-status">窗口美化 · 界面美化</div></div>
         <div style="width:38px"></div>
       </header>
       <div class="page-body" id="beautyBody"></div>
@@ -3481,7 +3481,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v186';
+const APP_VER = 'v187';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3682,7 +3682,7 @@ const DEFAULT_SETTINGS = {
   autoReply: true, replyCount: 1, fastestSec: 3, slowestSec: 120, slowestMin: 2, replyGroup: 'all',
   patRate: 5, joinRate: 5, joinCount: 2,
   stickerRate: 5, redRate: 5, surveyRate: 5, callRate: 5, rejectRate: 5,   surveyFastSec: 6, surveySlowSec: 15, surveyPick: 0,
-  chatRad: 6, chatFont: 16, avaSize: 40, bubbleShape: 'round', bubbleCss: '', beautyPresets: [],
+  chatRad: 6, chatFont: 16, avaSize: 40, bubbleShape: 'round', bubbleCss: '', uiCss: '', beautyPresets: [],
   myPats: ['拍了拍{ta}'],
   notify: true, sysNotify: false, autoStatus: true, dayAuto: true, dayFastMin: 5, daySlowMin: 20,
   groupNames: { personal: '个人', group: '群聊' }, groupDel: {},
@@ -7142,6 +7142,35 @@ function applyBeautyCss() {
   let el = document.getElementById('userBubCss');
   if (!el) { el = document.createElement('style'); el.id = 'userBubCss'; document.head.appendChild(el); }
   el.textContent = scopeBubbleCss(S.settings.bubbleCss || '');
+  let ui = document.getElementById('userUiCss');
+  if (!ui) { ui = document.createElement('style'); ui.id = 'userUiCss'; document.head.appendChild(ui); }
+  ui.textContent = cleanGlobalCss(S.settings.uiCss || '');
+}
+/* 界面美化是整站生效的，只挡掉会跑脚本/@import 的写法，其余原样放行 */
+function cleanGlobalCss(raw) {
+  return String(raw || '')
+    .replace(/@import[^;]*;/gi, '')
+    .replace(/javascript\s*:/gi, '')
+    .replace(/expression\s*\(/gi, '');
+}
+/* 选一个 .css / .txt 文件，读出文本 */
+function importCssFile(cb) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = '.css,.txt,text/css,text/plain';
+  inp.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0';
+  document.body.appendChild(inp);
+  inp.onchange = async function () {
+    const f = inp.files && inp.files[0];
+    inp.remove();
+    if (!f) return;
+    try {
+      const t = await f.text();
+      if (!String(t || '').trim()) return toast('这个文件是空的');
+      cb(String(t).slice(0, 40000));
+    } catch (e) { toast('读不出这个文件，换个 .css 或 .txt 试试'); }
+  };
+  inp.click();
 }
 function beautyBundle() {
   const k = S.settings.skin;
@@ -7173,48 +7202,83 @@ function applyBeautyBundle(txt) {
   return true;
 }
 function renderBeautyPage() {
-  const s = S.settings, k = s.skin;
+  const s = S.settings;
+  const phWin = ".bub-me{background:rgba(255,255,255,.42)!important}\n.bub-ta{background:rgba(255,255,255,.33)!important}\n.bub-me,.bub-ta::after{display:none}\n.bubble{line-height:1.6}";
+  const phUi = "/* 整站界面：顶栏、底栏、卡片、图标、字体都能改 */\n:root{--accent:#6E7681}\n.nav{backdrop-filter:blur(20px)}\n.chat-item{border-radius:18px}";
+  const taCss = (id, val, ph) => '<textarea id="' + id + '" spellcheck="false" placeholder="' + ph + '" style="width:100%;min-height:128px;border:0;outline:none;resize:vertical;background:transparent;font-size:12.5px;line-height:1.55;font-family:ui-monospace,Menlo,monospace;color:var(--text)">' + esc(val || '') + '</textarea>';
   $('#beautyBody').innerHTML =
-    '<div class="sec-title">气泡 CSS</div>' +
+    '<div class="sec-title">窗口美化 · 只作用聊天窗口</div>' +
     '<div class="sec" style="margin-top:8px;padding:12px">' +
-    '<textarea id="bubCssIn" spellcheck="false" placeholder="就这么写，只作用在聊天窗口：\n.bub-me{background:linear-gradient(135deg,#cfd8ff,#e6e0ff)!important;box-shadow:none}\n.bub-ta{border-radius:16px 16px 16px 4px}\n.bub-me,.bub-ta::after{display:none}\n.bubble{line-height:1.6}" style="width:100%;min-height:132px;border:0;outline:none;resize:vertical;background:transparent;font-size:13px;line-height:1.5;font-family:ui-monospace,Menlo,monospace;color:var(--text)">' + esc(s.bubbleCss || '') + '</textarea>' +
-    '<div style="display:flex;gap:8px;margin-top:10px">' +
-    '<button class="btn ghost" id="bubApply" style="flex:1">应用到聊天</button>' +
-    '<button class="btn ghost" id="bubClear" style="flex:0 0 84px">清空</button>' +
+    taCss('winCssIn', s.bubbleCss, phWin) +
+    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+    '<button class="btn ghost" id="winPick" style="flex:0 0 104px">导入文件</button>' +
+    '<button class="btn ghost" id="winApply" style="flex:1">应用</button>' +
+    '<button class="btn ghost" id="winClear" style="flex:0 0 84px">清空</button>' +
     '</div>' +
-    '<div class="note">支持 <b>.bub-me</b>（我的气泡）、<b>.bub-ta</b>（TA 的气泡）、<b>.bubble</b>、<b>.msg</b>、<b>.avatar</b> 这些简写，会自动只作用在你的聊天窗口里，不会污染别的页面。</div>' +
+    '<div class="note">支持 <b>.bub-me</b>（我的气泡）、<b>.bub-ta</b>（TA 的气泡）、<b>.bubble</b>、<b>.msg</b>、<b>.avatar</b> 简写，自动只落在你的聊天窗口，不会改到别的页面。也可以直接导入别人给的 <b>.css / .txt</b> 文件。</div>' +
     '</div>' +
-    '<div class="sec-title">全局美化串</div>' +
+    '<div class="sec-title">界面美化 · 作用整站</div>' +
     '<div class="sec" style="margin-top:8px;padding:12px">' +
-    '<textarea id="beautyStr" spellcheck="false" placeholder="把别人给的美化串粘进来，或者点下面「导出当前美化」把这段发给别人" style="width:100%;min-height:96px;border:0;outline:none;resize:vertical;background:transparent;font-size:12.5px;line-height:1.5;font-family:ui-monospace,Menlo,monospace;color:var(--text)"></textarea>' +
+    taCss('uiCssIn', s.uiCss, phUi) +
+    '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+    '<button class="btn ghost" id="uiPick" style="flex:0 0 104px">导入文件</button>' +
+    '<button class="btn ghost" id="uiApply" style="flex:1">应用</button>' +
+    '<button class="btn ghost" id="uiClear" style="flex:0 0 84px">清空</button>' +
+    '</div>' +
+    '<div class="note">这里改顶栏、底栏、会话列表、发现页、我页这些整站界面；写 <b>:root{--accent:#xxx}</b> 就能换主题色。同样支持导入 <b>.css / .txt</b> 文件。</div>' +
+    '</div>' +
+    '<div class="sec-title">外观串 · 颜色与尺寸</div>' +
+    '<div class="sec" style="margin-top:8px;padding:12px">' +
+    '<textarea id="beautyStr" spellcheck="false" placeholder="主题色 / 两种气泡色 / 页面底色 / 圆角 / 字号 打包成一段，粘进来点「导入并应用」" style="width:100%;min-height:80px;border:0;outline:none;resize:vertical;background:transparent;font-size:12.5px;line-height:1.5;font-family:ui-monospace,Menlo,monospace;color:var(--text)"></textarea>' +
     '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
     '<button class="btn ghost" id="beautyApply" style="flex:1">导入并应用</button>' +
-    '<button class="btn ghost" id="beautyExport" style="flex:0 0 118px">导出当前美化</button>' +
+    '<button class="btn ghost" id="beautyExport" style="flex:0 0 118px">导出当前外观</button>' +
     '<button class="btn ghost" id="beautyReset" style="flex:0 0 84px">恢复默认</button>' +
     '</div>' +
-    '<div class="note">主题色、两种气泡颜色、页面底色、圆角、字号都在这一段里——想改颜色就改这段里的值再「导入并应用」，页面上不再单独放取色器。</div>' +
     '</div>';
-  $('#bubApply').onclick = async () => {
-    S.settings.bubbleCss = String($('#bubCssIn').value || '').slice(0, 20000);
-    await persistSettings(); applyBeautyCss(); toast(S.settings.bubbleCss ? '气泡 CSS 已生效' : '气泡 CSS 已清空');
+
+  $('#winApply').onclick = async () => {
+    S.settings.bubbleCss = String($('#winCssIn').value || '').slice(0, 40000);
+    await persistSettings(); applyBeautyCss(); renderChatAll(true);
+    toast(S.settings.bubbleCss ? '窗口美化已生效' : '窗口美化已清空');
   };
-  $('#bubClear').onclick = async () => {
-    $('#bubCssIn').value = ''; S.settings.bubbleCss = '';
-    await persistSettings(); applyBeautyCss(); toast('已清空，气泡回到默认');
+  $('#winClear').onclick = async () => {
+    $('#winCssIn').value = ''; S.settings.bubbleCss = '';
+    await persistSettings(); applyBeautyCss(); renderChatAll(true); toast('窗口美化已清空');
   };
+  $('#winPick').onclick = () => importCssFile(async function (t) {
+    $('#winCssIn').value = t;
+    S.settings.bubbleCss = t.slice(0, 40000);
+    await persistSettings(); applyBeautyCss(); renderChatAll(true);
+    toast('窗口美化已导入并生效');
+  });
+  $('#uiApply').onclick = async () => {
+    S.settings.uiCss = String($('#uiCssIn').value || '').slice(0, 40000);
+    await persistSettings(); applyBeautyCss(); applySkin();
+    toast(S.settings.uiCss ? '界面美化已生效' : '界面美化已清空');
+  };
+  $('#uiClear').onclick = async () => {
+    $('#uiCssIn').value = ''; S.settings.uiCss = '';
+    await persistSettings(); applyBeautyCss(); applySkin(); toast('界面美化已清空');
+  };
+  $('#uiPick').onclick = () => importCssFile(async function (t) {
+    $('#uiCssIn').value = t;
+    S.settings.uiCss = t.slice(0, 40000);
+    await persistSettings(); applyBeautyCss(); applySkin();
+    toast('界面美化已导入并生效');
+  });
   $('#beautyExport').onclick = () => {
-    const draft = String($('#bubCssIn').value || '').trim();
-    if (draft) S.settings.bubbleCss = draft.slice(0, 20000);
-    const t = beautyBundle();
-    $('#beautyStr').value = t;
+    const d = String($('#winCssIn').value || '').trim();
+    if (d) S.settings.bubbleCss = d.slice(0, 40000);
+    $('#beautyStr').value = beautyBundle();
     toast('已导出，复制这段发给别人就行');
   };
   $('#beautyApply').onclick = async () => {
     const txt = String($('#beautyStr').value || '').trim();
-    if (!txt) return toast('先把美化串粘进来');
+    if (!txt) return toast('先把外观串粘进来');
     if (!applyBeautyBundle(txt)) return toast('这段读不出来，检查一下是不是少了括号');
     await persistSettings(); applySkin(); applyBeautyCss(); renderChatAll(true); renderBeautyPage();
-    toast('美化已应用');
+    toast('外观已应用');
   };
   $('#beautyReset').onclick = async () => {
     S.settings.skin.accent = DEFAULT_SETTINGS.skin.accent;
@@ -10580,7 +10644,7 @@ function renderMe() {
     { label: '状态', color: '#8A9099', icon: 'quote', r: s.myStatus ? String(s.myStatus).slice(0, 10) : '', act: function () { editMyStatus(); } }
   ];
   const sec2 = [
-    { label: '美化', color: '#8A9099', icon: 'skin', r: '气泡 CSS · 美化串', act: function () { renderBeautyPage(); openPage('pageBeauty'); } },
+    { label: '美化', color: '#8A9099', icon: 'skin', r: '窗口美化 · 界面美化', act: function () { renderBeautyPage(); openPage('pageBeauty'); } },
     { label: '皮肤与图标', color: '#7C838D', icon: 'skin', r: skinName(), act: function () { renderSkinPage(); openPage('pageSkin'); } },
     { label: '全局字体', color: '#7C838D', icon: 'quote', r: (s.fontAsset || s.fontLink) ? (s.fontName || '自定义字体') : '系统字体', act: function () { pickGlobalFont(); } },
     { label: '回复设置', color: '#6F757E', icon: 'clock', act: function () { renderReplyPage(); openPage('pageReply'); } },
