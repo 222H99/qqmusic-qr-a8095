@@ -1122,10 +1122,13 @@ body[data-ink-on] .xs{color:var(--ink-2,#8A9099) !important}
 [data-skin="night"] .xp-rep+.xp-rep{border-top-color:rgba(255,255,255,.08)}
 .xp-cbar .ico{width:14px;height:14px}
 .xp-empty{padding:22px 16px;font-size:13px;color:#9AA0A8;text-align:center}
-.xp-input{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:8px;padding:9px 12px calc(9px + var(--safe-b));
-  background:transparent;backdrop-filter:blur(18px) saturate(115%);-webkit-backdrop-filter:blur(18px) saturate(115%);
+.xp-input{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:8px;
+  padding:9px 12px calc(9px + max(var(--safe-b), var(--kb-h, 0px)));
+  background:rgba(255,255,255,.9);backdrop-filter:blur(18px) saturate(115%);-webkit-backdrop-filter:blur(18px) saturate(115%);
   border-top:.5px solid rgba(0,0,0,.06);z-index:60;transform:translateY(120%);transition:transform .2s ease}
 #pagePost.show ~ #xpInput,#pagePost.show .xp-input{transform:none}
+#pagePost .page-body{padding-bottom:calc(70px + var(--kb-h, 0px))}
+[data-skin="night"] .xp-input{background:rgba(20,20,22,.82)}
 .xp-input.show{transform:none}
 .xp-me{width:30px;height:30px;flex:0 0 30px;border-radius:50%;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;box-shadow:0 0 0 2px #fff}
 .xp-me img{width:100%;height:100%;object-fit:cover}
@@ -3476,7 +3479,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v176';
+const APP_VER = 'v177';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9231,6 +9234,7 @@ function countTaCmts(list) {
   return n;
 }
 function setCmtTarget(pid, cid) {
+  try { const md = document.getElementById('modal'); if (md) md.classList.remove('open'); } catch (e) { }
   const p = postById(pid);
   const c = p ? findCmt(p.comments, cid) : null;
   S.ui.cmtTarget = cid ? { pid: pid, cid: cid } : null;
@@ -9264,8 +9268,10 @@ document.addEventListener('focusout', function (e) {
     const vv = window.visualViewport;
     const kb = vv ? (window.innerHeight - vv.height - (vv.offsetTop || 0)) : 0;
     if (kb < 60) {
+      document.documentElement.style.setProperty('--kb-h', '0px');
+      document.body.classList.remove('kb-on');
       const el = document.getElementById('xpInput');
-      if (el) { el.style.bottom = '0px'; el.style.paddingBottom = ''; }
+      if (el) { el.style.bottom = ''; el.style.paddingBottom = ''; }
     }
   }, 120);
 });
@@ -9274,6 +9280,8 @@ function openPostPage(pid) {
   const vc = document.getElementById('vChat');
   if (vc && vc.classList.contains('show')) { try { closeChat(); } catch (e) { } }
   S.ui.postId = pid;
+  document.documentElement.style.setProperty('--kb-h', '0px');
+  document.body.classList.remove('kb-on');
   renderPostPage(pid);
   openPage('pagePost');
   bindPostKb();
@@ -9289,8 +9297,8 @@ function bindPostKb() {
     if (!el) return;
     const h = Math.round(window.innerHeight - vv.height - (vv.offsetTop || 0));
     const kb = h > 60 ? h : 0;
-    el.style.bottom = kb + 'px';
-    el.style.paddingBottom = kb ? '9px' : '';
+    document.documentElement.style.setProperty('--kb-h', kb + 'px');
+    document.body.classList.toggle('kb-on', !!kb);
     if (kb) { try { const b = document.getElementById('postBody'); if (b) b.scrollTop = b.scrollTop + 1; } catch (e) { } }
   };
   vv.addEventListener('resize', apply);
