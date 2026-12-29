@@ -505,10 +505,10 @@ body,html{-webkit-tap-highlight-color:transparent}
 /* ============ 整页 ============ */
 .page{
   position:absolute;inset:0;background:#F2F2F2;display:flex;flex-direction:column;z-index:40;
-  transform:translateX(100%);transition:transform .28s cubic-bezier(.25,.9,.3,1);will-change:transform;
-  pointer-events:none;
+  transform:translateX(100%);transition:transform .28s cubic-bezier(.25,.9,.3,1),visibility .28s;will-change:transform;
+  pointer-events:none;visibility:hidden;
 }
-.page.show{transform:none;pointer-events:auto}
+.page.show{transform:none;pointer-events:auto;visibility:visible}
 .page .nav{background:var(--nav-bg);border-bottom:.5px solid var(--line)}
 .page-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 0 calc(18px + var(--safe-b));background:#F2F2F2}
 .page-foot{
@@ -1122,7 +1122,7 @@ body[data-ink-on] .xs{color:var(--ink-2,#8A9099) !important}
 .xp-cbar .ico{width:14px;height:14px}
 .xp-empty{padding:22px 16px;font-size:13px;color:#9AA0A8;text-align:center}
 .xp-input{position:absolute;left:0;right:0;bottom:0;padding:0;
-  background:transparent;z-index:60;transform:translateY(120%);transition:transform .2s ease}
+  background:transparent;z-index:96;transform:translateY(120%);transition:transform .2s ease}
 .xp-inbar{display:flex;align-items:center;gap:8px;padding:9px 12px max(calc(var(--safe-b) - var(--kb-h,0px)), 0px);
   background:transparent;backdrop-filter:blur(20px) saturate(140%);-webkit-backdrop-filter:blur(20px) saturate(140%);
   border-top:.5px solid rgba(0,0,0,.06)}
@@ -3479,7 +3479,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v182';
+const APP_VER = 'v183';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9238,6 +9238,7 @@ function countTaCmts(list) {
 }
 function setCmtTarget(pid, cid) {
   try { const md = document.getElementById('modal'); if (md) md.classList.remove('open'); } catch (e) { }
+  try { const mc = document.getElementById('miniChat'); if (mc) mc.style.display = 'none'; } catch (e) { }
   const p = postById(pid);
   const c = p ? findCmt(p.comments, cid) : null;
   S.ui.cmtTarget = cid ? { pid: pid, cid: cid } : null;
