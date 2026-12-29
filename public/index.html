@@ -3481,7 +3481,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v188';
+const APP_VER = 'v189';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9692,6 +9692,16 @@ async function openNotifList() {
     paintNotifDot(); renderNotif(); refreshFeedViews();
   }
 }
+function letterForNotif(n) {
+  const arr = S.feed.letters || [];
+  if (n && n.lid) return arr.find(function (x) { return x.id === n.lid; }) || null;
+  /* 老通知没存信件 id，就按会话 + 时间就近捞一封 TA 写的信 */
+  if (!n || n.kind !== 'letter') return null;
+  const near = arr.filter(function (x) {
+    return x.side === 'ta' && (!n.chatId || (x.chatId || null) === n.chatId);
+  }).sort(function (a, b) { return Math.abs((a.ts || 0) - (n.ts || 0)) - Math.abs((b.ts || 0) - (n.ts || 0)); });
+  return near.length ? near[0] : null;
+}
 function renderNotif() {
   const body = $('#notifBody'); if (!body) return;
   const arr = notifs();
@@ -9719,9 +9729,15 @@ function renderNotif() {
       n.read = true;
       try { await saveFeed(); } catch (err) { }
       paintNotifDot();
-      if (n.kind === 'letter' && n.lid) {
-        const lt = (S.feed.letters || []).find(function (x) { return x.id === n.lid; });
-        if (lt) { backAllPages(); renderLetters(); openLetter(n.lid); renderNotif(); return; }
+      if (n.kind === 'letter') {
+        /* 信件通知没有 pid，硬走动态分支就会跳到「动态已删除」，这里一律回信箱 */
+        const lt = letterForNotif(n);
+        backAllPages ? backAllPages() : 0;
+        renderLetters();
+        if (lt) { openLetter(lt.id); }
+        else { openPage('pageLetters'); toast('这封信已经不在了'); }
+        renderNotif();
+        return;
       }
       const pid = n.pid;
       if (pid && postById(pid)) { openPostPage(pid); }
@@ -10440,7 +10456,7 @@ async function maybeLetter(silent) {
       try { renderLetters(); } catch (e) { }
       try { renderDiscover(); } catch (e) { }
       newOnes.forEach(function (letter) {
-        try { pushNotif({ kind: 'letter', text: letterPreview(letter), chatId: letter.chatId }); } catch (e) { }
+        try { pushNotif({ kind: 'letter', lid: letter.id, chatId: letter.chatId, name: letterName('ta', letter), text: letterPreview(letter) }); } catch (e) { }
       });
       if (newOnes.length) toast(newOnes.map(function (l) { return ((S.chats.find(function (x) { return x.id === l.chatId; }) || {}).name || 'TA'); }).join('、') + ' 来信了', 2200);
     }
