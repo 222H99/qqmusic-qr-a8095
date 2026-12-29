@@ -3476,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v172';
+const APP_VER = 'v173';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -4441,8 +4441,7 @@ async function claimOrphanCards() {
 function orphanCards() { return (S.allCards || []).filter(function (c) { return !c.chatId; }); }
 /* 字卡体检：把所有 TA 说过的话跟每个人的卡逐条比对，抓「用了别人的卡」的现行 */
 async function cardAudit() {
-  /* 判定刻意保守：只看「这句里是否整句出现了别人卡里的原话」，
-     忽略标点、忽略 4 字以内的高频短句，拼卡也能过，避免误报。 */
+  /* 判定刻意保守：只看「是否整句搬了别人卡里的原话」，忽略标点、4 字以内短句不参与，拼卡能过 */
   const stripPunct = function (t) {
     return String(t || '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, '').toLowerCase();
   };
@@ -4452,25 +4451,47 @@ async function cardAudit() {
   const per = chats.map(function (c) {
     return (c.name || 'TA') + ' ' + cards.filter(function (x) { return x.chatId === c.id; }).length + ' 张';
   });
-  let msgs = [];
-  try { msgs = await dbAll('messages'); } catch (e) { msgs = []; }
-  const taMsgs = msgs.filter(function (m) { return m.side === 'ta' && m.kind === 'text' && m.chatId && String(m.text || '').trim(); }).slice(-300);
-  const bad = [];
-  taMsgs.forEach(function (m) {
-    const msgS = stripPunct(m.text);
-    if (!msgS) return;
-    const mine = cards.filter(function (c) { return c.chatId === m.chatId; }).map(function (c) { return stripPunct(c.text); }).filter(function (t) { return t.length >= 2; });
-    if (mine.some(function (t) { return msgS.indexOf(t) >= 0; })) return;
-    const others = [];
+  const othersOf = function (cid) {
+    const arr = [];
     cards.forEach(function (c) {
-      if (c.chatId === m.chatId) return;
+      if (c.chatId === cid) return;
       const t = stripPunct(c.text);
       if (t.length < 4) return;
-      if (msgS.indexOf(t) >= 0 && others.indexOf(c.chatId) < 0) others.push(c.chatId);
+      if (!arr.some(function (x) { return x.t === t; })) arr.push({ t: t, chatId: c.chatId });
     });
-    if (others.length) bad.push({ who: nameOf(m.chatId), text: String(m.text || ''), from: others.map(function (id) { return { from: [id] }; }) });
+    return arr;
+  };
+  const judge = function (text, cid, where, out) {
+    const msgS = stripPunct(text);
+    if (!msgS || !cid) return;
+    const mine = cards.filter(function (c) { return c.chatId === cid; }).map(function (c) { return stripPunct(c.text); }).filter(function (t) { return t.length >= 2; });
+    if (mine.some(function (t) { return msgS.indexOf(t) >= 0; })) return;
+    const hit = othersOf(cid).filter(function (o) { return msgS.indexOf(o.t) >= 0; });
+    if (hit.length) out.push({ where: where, who: nameOf(cid), text: String(text || ''), from: hit.map(function (o) { return { from: [o.chatId] }; }) });
+  };
+  const bad = [];
+  let scanned = 0;
+  /* 1) 聊天消息 */
+  let msgs = [];
+  try { msgs = await dbAll('messages'); } catch (e) { msgs = []; }
+  msgs.filter(function (m) { return m.side === 'ta' && m.kind === 'text' && m.chatId && String(m.text || '').trim(); }).slice(-300)
+    .forEach(function (m) { scanned++; judge(m.text, m.chatId, '聊天', bad); });
+  /* 2) 信件（正文 + TA 的回信） */
+  ((S.feed && S.feed.letters) || []).forEach(function (l) {
+    if (l.side === 'ta') { scanned++; judge(l.text, l.chatId, '信件', bad); }
+    (l.replies || []).forEach(function (r) { if (r.side === 'ta') { scanned++; judge(r.text, l.chatId, '回信', bad); } });
   });
-  /* 另一个会「看着像串」的真事：同一句话被存进了好几个人名下 */
+  /* 3) 动态（TA 发的帖 + TA 的评论/回复） */
+  ((S.feed && S.feed.posts) || []).forEach(function (p) {
+    if (p.side === 'ta' && p.text && !p.rtOf) { scanned++; judge(p.text, p.by || null, '动态', bad); }
+    (function walk(list) {
+      (list || []).forEach(function (c) {
+        if (c.side === 'ta') { scanned++; judge(c.text, c.by || null, '评论', bad); }
+        walk(c.replies);
+      });
+    })(p.comments);
+  });
+  /* 4) 同一句话被存进好几个人名下：看着最像串，但不算错 */
   const byText = {};
   cards.forEach(function (c) {
     const t = stripPunct(c.text);
@@ -4479,7 +4500,7 @@ async function cardAudit() {
     if (byText[t].ids.indexOf(c.chatId) < 0) byText[t].ids.push(c.chatId);
   });
   const dup = Object.keys(byText).filter(function (k) { return byText[k].ids.length > 1; }).map(function (k) { return byText[k]; });
-  S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-10), dup: dup.slice(0, 8), orphan: orphanCards().length, total: taMsgs.length };
+  S.ui.audit = { at: Date.now(), per: per, bad: bad.slice(-12), dup: dup.slice(0, 8), orphan: orphanCards().length, total: scanned };
   try { persistSettings(); } catch (e) { }
   paintAuditBox(); renderCardLib();
   if (bad.length) toast('发现 ' + bad.length + ' 条确实用了别人的卡', 2200);
@@ -6120,7 +6141,7 @@ function paintAuditBox() {
       (okAll ? ('没发现串用 ✓（查了最近 ' + a.total + ' 条他发的话）') :
         ('发现 ' + a.bad.length + ' 条「用了别人的卡」：') +
         a.bad.map(function (b) {
-          return '<br>· <b>' + esc(b.who) + '</b> 说了「' + esc(b.text) + '」→ 这句在 <b>' +
+          return '<br>· <b>' + esc(b.who) + '</b>（' + esc(b.where || '聊天') + '）说了「' + esc(b.text) + '」→ 这句在 <b>' +
             (b.from || []).map(function (o) { return esc((o.from || []).map(nameOf2).filter(Boolean).join('/')); }).join('、') +
             '</b> 的卡里';
         }).join('')) +
@@ -10023,7 +10044,9 @@ function makePreviewOf(l) {
 function letterCardPool(chatId) {
   const map = {};
   (S.allGroups || []).forEach(function (g) { map[g.id] = groupKind(g); });
-  const cid = chatId || letterToId();
+  /* 必须明确是谁：没有归属的信不借「当前页面选中的那个人」的卡 */
+  const cid = chatId || null;
+  if (!cid) return [];
   const all = S.allCards || S.cards || [];
   const pick = function (f) {
     return all.filter(f).map(function (c) { return String(c.text || '').replace(/\s+$/g, ''); }).filter(Boolean);
@@ -10265,9 +10288,11 @@ async function maybeLetter(silent) {
     while (cursor <= now && guard < 400 && made < 3 && (todayTa + made) < cfg.perDay) {
       guard++;
       if (cursor >= dayStart.getTime() && Math.random() * 100 <= cfg.rate) {
+        /* 先定这封信是谁写的，再拿他自己的卡：两步必须用同一个人，否则会「署名 A、正文是 B 的字卡」 */
+        const letterWho = pickActorId() || letterToId() || null;
         const letter = {
-          id: uid(), side: 'ta', chatId: pickActorId() || letterToId() || null,
-          text: letterTextFrom(letterToId(), null, cfg.minLines, cfg.maxLines),
+          id: uid(), side: 'ta', chatId: letterWho,
+          text: letterTextFrom(letterWho, null, cfg.minLines, cfg.maxLines),
           ts: cursor, unread: true, read: false, replies: []
         };
         S.feed.letters.push(letter);
@@ -10303,7 +10328,8 @@ async function deliverLetterReply(letterId) {
   const reps = letterReplies(l);
   /* 你一封我一封：一封里 TA 只回一条，剩下的等你再写 */
   if (reps.length && reps[reps.length - 1].side === 'ta') { await saveFeed(); return false; }
-  reps.push({ id: uid(), side: 'ta', text: letterTextFrom(l.chatId || letterToId(), l.text, cfg.replyMinLines, cfg.replyMaxLines), ts: Date.now() });
+  const repWho = l.chatId || null;
+  reps.push({ id: uid(), side: 'ta', text: letterTextFrom(repWho, l.text, cfg.replyMinLines, cfg.replyMaxLines), ts: Date.now() });
   l.unread = true; l.read = false;
   await saveFeed();
   try { renderLetters(); } catch (e) { }
