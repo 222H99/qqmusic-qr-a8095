@@ -3476,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v173';
+const APP_VER = 'v174';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -9716,15 +9716,25 @@ async function flushFeedPending() {
 async function taPostTick() {
   const cfg = feedCfg();
   if (cfg.postRate <= 0) return;
-  if ((S.feed.pending || []).some(x => x.type === 'taPost')) return;
   const now = Date.now();
   if (now < (S.ui.taRollAt || 0)) return;
+  S.ui.taRollAt = now + 30000;      /* 半分钟转一次，轮流看谁该发了 */
   const gap = Math.max(1, cfg.postGapMin) * 60000;
-  const lastTa = (S.feed.posts || []).filter(p => p.side === 'ta').reduce((a, p) => Math.max(a, p.ts || 0), 0);
-  if (now - lastTa < gap) { S.ui.taRollAt = now + Math.min(gap, 120000); return; }
-  S.ui.taRollAt = now + gap;
+  /* 各发各的：每个人有自己上一次发帖的时间，互不挤占 */
+  const cs = (S.chats || []).filter(function (c) { return !c.mute; });
+  const cands = [];
+  cs.forEach(function (c) {
+    if ((S.feed.pending || []).some(function (x) { return x.type === 'taPost' && x.by === c.id; })) return;
+    const last = (S.feed.posts || []).filter(function (p) { return p.side === 'ta' && (p.by || '') === c.id; })
+      .reduce(function (a, p) { return Math.max(a, p.ts || 0); }, 0);
+    if (now - last < gap) return;
+    cands.push({ c: c, last: last });
+  });
+  if (!cands.length) return;
+  /* 谁最久没发就先轮到他：这样几个人会自然轮流，不会一个人把动态栏占满 */
+  cands.sort(function (a, b) { return a.last - b.last; });
   if (Math.random() * 100 > cfg.postRate) return;
-  enqueueFeedItem({ type: 'taPost', by: pickActorId(), at: now + 1000 + Math.random() * 4000 });
+  enqueueFeedItem({ type: 'taPost', by: cands[0].c.id, at: now + 1000 + Math.random() * 4000 });
   await saveFeed();
 }
 /* ---------- TA 主动发消息（按设置的间隔，后台也照跑，切屏回来补发） ---------- */
@@ -10265,60 +10275,57 @@ let letterPosting = false;
 /* 按设置在后台“到点就写”：不是每次开信箱才检查，久没打开会把该到的信补上 */
 async function maybeLetter(silent) {
   if (letterPosting) return;
-  /* 没有联系人就没有「TA」，不主动写信 */
-  if (!(S.chats || []).length) return;
   const cfg = lettersCfg();
   const now = Date.now();
   const all = S.feed.letters || [];
   const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
-  const todayTa = all.filter(function (l) { return l.side === 'ta' && (l.ts || 0) >= dayStart.getTime(); }).length;
-  if (todayTa >= cfg.perDay) return;
-  /* 删信后的一段时间先安静，别刚删完就又「跳」一封出来 */
   if (Number(S.settings.letterQuietUntil) > now) return;
-  const lastTa = all.filter(function (l) { return l.side === 'ta'; }).reduce(function (a, l) { return Math.max(a, l.ts || 0); }, 0);
-  /* 删掉的 TA 信会从列表里消失，所以额外记一个「上一封 TA 信的时间」，删了也照样算间隔 */
-  const lastTaAny = Math.max(lastTa, Number(S.settings.letterLastTa) || 0);
   const gapMs = Math.max(60000, cfg.gapMin * 60000);
-  let cursor = lastTaAny ? lastTaAny + gapMs : now;
-  if (cursor > now) return;
-  let made = 0, guard = 0;
+  const cands = (S.chats || []).filter(function (c) { return !c.mute; });
+  if (!cands.length) return;
+  /* 各写各的：每个人的「今天几封」「上一封什么时候」单独算，一个人写多了不影响别人 */
+  const stat = function (cid) {
+    const list = all.filter(function (l) { return l.side === 'ta' && (l.chatId || null) === cid; });
+    const today = list.filter(function (l) { return (l.ts || 0) >= dayStart.getTime(); }).length;
+    const last = list.reduce(function (a, l) { return Math.max(a, l.ts || 0); }, 0);
+    return { today: today, last: Math.max(last, Number(S.settings['letterLast_' + cid] || 0)) };
+  };
+  cands.sort(function (x, y) { return (stat(x.id).last || 0) - (stat(y.id).last || 0); });
+  let made = 0;
   const newOnes = [];
   letterPosting = true;
   try {
-    while (cursor <= now && guard < 400 && made < 3 && (todayTa + made) < cfg.perDay) {
-      guard++;
-      if (cursor >= dayStart.getTime() && Math.random() * 100 <= cfg.rate) {
-        /* 先定这封信是谁写的，再拿他自己的卡：两步必须用同一个人，否则会「署名 A、正文是 B 的字卡」 */
-        const letterWho = pickActorId() || letterToId() || null;
-        const letter = {
-          id: uid(), side: 'ta', chatId: letterWho,
-          text: letterTextFrom(letterWho, null, cfg.minLines, cfg.maxLines),
-          ts: cursor, unread: true, read: false, replies: []
-        };
-        S.feed.letters.push(letter);
-        newOnes.push(letter);
-        made++;
-        S.settings.letterLastTa = letter.ts;
-      }
-      cursor += gapMs;
+    for (let i = 0; i < cands.length && made < 3; i++) {
+      const c = cands[i];
+      const st = stat(c.id);
+      if (st.today >= cfg.perDay) continue;
+      if (st.last && now - st.last < gapMs) continue;
+      if (Math.random() * 100 > cfg.rate) continue;
+      /* 先定这封信是谁写的，再拿他自己的卡：两步必须同一个人 */
+      const letter = {
+        id: uid(), side: 'ta', chatId: c.id,
+        text: letterTextFrom(c.id, null, cfg.minLines, cfg.maxLines),
+        ts: now, unread: true, read: false, replies: []
+      };
+      S.feed.letters.push(letter);
+      all.push(letter);
+      newOnes.push(letter);
+      made++;
+      S.settings['letterLast_' + c.id] = letter.ts;
+      S.settings.letterLastTa = letter.ts;
     }
     if (made) {
       try { await persistSettings(); } catch (e) { }
       await saveFeed();
       try { renderLetters(); } catch (e) { }
       try { renderDiscover(); } catch (e) { }
-      /* 主动写来的信也进消息铃铛，否则只有开了信箱才知道 */
       newOnes.forEach(function (letter) {
-        try {
-          pushNotif({ kind: 'letter', lid: letter.id, chatId: letter.chatId || null, name: letterName('ta', letter), text: String(letter.text || '').slice(0, 40) });
-        } catch (e) { }
+        try { pushNotif({ kind: 'letter', text: letterPreview(letter), chatId: letter.chatId }); } catch (e) { }
       });
-      if (!silent) {
-        toast(made > 1 ? '收到 ' + made + ' 封新信' : '收到一封新信');
-        try { beep('msg'); } catch (e) { }
-      }
+      if (newOnes.length) toast(newOnes.map(function (l) { return ((S.chats.find(function (x) { return x.id === l.chatId; }) || {}).name || 'TA'); }).join('、') + ' 来信了', 2200);
     }
-  } finally { letterPosting = false; }
+  } catch (e) { }
+  finally { letterPosting = false; }
 }
 async function deliverLetterReply(letterId) {
   const cfg = lettersCfg();
