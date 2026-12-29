@@ -3478,7 +3478,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v179';
+const APP_VER = 'v180';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -8805,6 +8805,9 @@ function feedCfg() {
     pubCmtRate: num(s.pubCmtRate, 45), cardLimit: num(s.cardLimit, 0)
   };
 }
+/* 没有自己的字卡时的通用应答（不是任何人的卡，不会串别人的话） */
+const GEN_CMT = ['确实', '我也觉得', '哈哈这个', '有点意思', '说得好', '我看到了', '嗯…', '赞同'];
+function genCmt() { return GEN_CMT[Math.floor(Math.random() * GEN_CMT.length)]; }
 function taTextPool(cid) {
   /* 必须指定是谁：没给 cid 就返回空，绝不拿全库的卡去凑（那正是「串用」的根源之一） */
   if (!cid) return [];
@@ -9473,9 +9476,22 @@ async function sendPostComment() {
   const _pv = (postById(pid) || {}).vis;   /* 仅某人可见的帖子，只让他回 */
   /* 谁能回我：TA 的帖子只有帖子作者能回；我的帖子谁被我回了就谁来回，公开帖才随机一个人 */
   const posterBy = p.side === 'ta' ? (p.by || null) : null;
-  const replyBy = _pv || posterBy ||
-    ((target && target.side !== 'me' && target.by) ? target.by : pickActorId());
-  enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: replyBy, at: Date.now() + Math.max(1000, wait) });
+  const cands = [];
+  if (_pv) cands.push(_pv);
+  else if (posterBy) cands.push(posterBy);
+  else {
+    /* 公开帖：被我回的这个人一定来，其他人各自按「回我的评论」概率也来 */
+    if (target && target.side !== 'me' && target.by) cands.push(target.by);
+    chatList().forEach(function (c) {
+      if (!c.id || c.mute || cands.indexOf(c.id) >= 0) return;
+      if (Math.random() * 100 < cfg.cmtRate) cands.push(c.id);
+    });
+    if (!cands.length) { const one = pickActorId(); if (one) cands.push(one); }
+  }
+  const base = Date.now() + Math.max(1000, wait);
+  cands.slice(0, 3).forEach(function (who, i) {
+    enqueueFeedItem({ type: 'taReply', pid: pid, re: mine.id, by: who, at: base + i * 1500 });
+  });
   await saveFeed();
 }
 /* ---------- 别人的主页（联系人主页） ---------- */
@@ -9695,8 +9711,9 @@ async function flushFeedPending() {
       }
       if (it.type === 'taCmt' && countTaCmts(p.comments) >= cfg.cmtMax) continue;
       const pool = taTextPool(it.by);
-      if (!pool.length) continue;
+      if (!it.by) continue;
       let cText = it.text;
+      if (!cText && !pool.length) cText = genCmt();
       if (!cText) {
         const n = (pool.length > 1 && Math.random() < 0.3) ? 2 : 1;
         const left = pool.slice(); const picked = [];
@@ -9942,7 +9959,7 @@ async function publishPost() {
   /* 「仅 X 可见」只有 X 能动这条；公开就是所有联系人都可以来评论、转发 */
   const actors = post.vis ? [post.vis] : chatList().map(function (c) { return c.id; });
   actors.forEach(function (actor, ai) {
-    if (!actor || !taTextPool(actor).length) return;
+    if (!actor) return;
     const stagger = ai * 900;
     if (Math.random() * 100 < cfg.pubCmtRate) {
       enqueueFeedItem({ type: 'taCmt', pid: post.id, by: actor, at: Date.now() + stagger + (3000 + Math.random() * 5000) });
