@@ -3481,7 +3481,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v190';
+const APP_VER = 'v191';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -3805,12 +3805,17 @@ function applySkin() {
   if (k.ink) r.style.setProperty('--ink', k.ink);
   if (k.ink2) r.style.setProperty('--ink-2', k.ink2);
   document.body.dataset.redbox = 'theme';   /* 红包固定跟随主题色 */
+  /* 全局美化里可以声明状态栏：cxxi:statusbar=dark（电量栏跟顶栏同色）
+     和 cxxi:statusbar-color=#xxxxxx（主题色/地址栏色） */
+  const _uiCss = String(S.settings.uiCss || '');
+  const _sbDark = /cxxi:statusbar=dark/i.test(_uiCss);
+  const _sbCol = (_uiCss.match(/cxxi:statusbar-color=(#[0-9a-fA-F]{3,8})/i) || [])[1] || '';
   const meta = document.querySelector('meta[name=theme-color]');
-  if (meta) meta.setAttribute('content', k.navBg || '#FFFFFF');
+  if (meta) meta.setAttribute('content', _sbCol || k.navBg || '#FFFFFF');
   /* 状态栏/电量栏跟随站点配色：iOS 夜间用 black-translucent（透明，透出顶栏自己的玻璃色）、白天用 default（白条黑字），
      不用 black——那是实心纯黑条，跟顶栏对不上（装到主屏后重开一次生效） */
   const sbm = document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]');
-  const _wantSb = presetSafe === 'night' ? 'black-translucent' : 'default';
+  const _wantSb = (_sbDark || presetSafe === 'night') ? 'black-translucent' : 'default';
   if (sbm && sbm.getAttribute('content') !== _wantSb) {
     sbm.setAttribute('content', _wantSb);
     /* iOS 装到主屏后状态栏样式只在冷启动读一次，运行时切换不会立刻变，
