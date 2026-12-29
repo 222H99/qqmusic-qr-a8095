@@ -3476,7 +3476,7 @@ if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0 && d
 /* =========================================================
    0. 小工具
    ========================================================= */
-const APP_VER = 'v174';
+const APP_VER = 'v175';
 /** 版本号：每次发版改这里，页面「我 → 检查更新」会显示它 */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -10290,16 +10290,25 @@ async function maybeLetter(silent) {
     const last = list.reduce(function (a, l) { return Math.max(a, l.ts || 0); }, 0);
     return { today: today, last: Math.max(last, Number(S.settings['letterLast_' + cid] || 0)) };
   };
+  /* 防抖：同一次 tick 被多处调用（定时器 + 切屏回来 + 打开信箱）时不重复写 */
+  if (now - Number(maybeLetter._lastTry || 0) < 20000) return;
+  maybeLetter._lastTry = now;
   cands.sort(function (x, y) { return (stat(x.id).last || 0) - (stat(y.id).last || 0); });
   let made = 0;
   const newOnes = [];
   letterPosting = true;
   try {
-    for (let i = 0; i < cands.length && made < 3; i++) {
+    /* 一轮只写一封：轮到最久没写的那位，不会一口气塞好几封 */
+    for (let i = 0; i < cands.length && made < 1; i++) {
       const c = cands[i];
       const st = stat(c.id);
       if (st.today >= cfg.perDay) continue;
       if (st.last && now - st.last < gapMs) continue;
+      /* 查重：这人这个时间段已经有一封了就不再写第二封 */
+      const dup = all.some(function (l) {
+        return l.side === 'ta' && (l.chatId || null) === c.id && Math.abs((l.ts || 0) - now) < Math.max(30000, gapMs / 2);
+      });
+      if (dup) continue;
       if (Math.random() * 100 > cfg.rate) continue;
       /* 先定这封信是谁写的，再拿他自己的卡：两步必须同一个人 */
       const letter = {
@@ -10307,8 +10316,8 @@ async function maybeLetter(silent) {
         text: letterTextFrom(c.id, null, cfg.minLines, cfg.maxLines),
         ts: now, unread: true, read: false, replies: []
       };
+      /* all 与 S.feed.letters 是同一个数组，只能 push 一次，否则同一封信会重复两条 */
       S.feed.letters.push(letter);
-      all.push(letter);
       newOnes.push(letter);
       made++;
       S.settings['letterLast_' + c.id] = letter.ts;
